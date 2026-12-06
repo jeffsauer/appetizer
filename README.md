@@ -1,8 +1,6 @@
-# AppImage for Omarchy
+# AppImage Bar Widget
 
-![AppImage for Omarchy — panel preview](preview.png)
-
-[![CI](https://github.com/glasschan/appimage-for-omarchy/actions/workflows/ci.yml/badge.svg)](https://github.com/glasschan/appimage-for-omarchy/actions/workflows/ci.yml)
+forked from [AppImage for Omarchy](https://github.com/glasschan/appimage-for-omarchy/)
 
 Manage AppImages from the Omarchy bar: integrate new ones into your app
 menu — from a local file (through a Browse dialog, a pasted path, or a
