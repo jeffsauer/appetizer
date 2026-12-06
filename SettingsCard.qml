@@ -2,20 +2,29 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// Settings card (update-check cadence). Pure view: the working-copy state, the
-// --set-setting save chain and the store re-read stay in Panel.qml.
+// Settings card: file-management settings (folder, containment and move
+// policy) plus the update-check cadence. Pure view: the working-copy state,
+// the --set-setting save chain and the store re-read stay in Panel.qml.
 //
 // The cadence number fields stay Loader-gated on the card's visibility: the
-// inner SpinBox TextInput exists only while the card is open, and its field is
-// hard-flipped to `editable: false` on load, so value changes go through the
-// spin buttons only.
+// inner SpinBox TextInput exists only while the card is open, and its field
+// is hard-flipped to `editable: false` on load, so value changes go through
+// the spin buttons only. The folder field needs no such gate: SafeTextField
+// is permanently readOnly, which is the whole reason the type exists, so it
+// is always safe to keep mounted.
 BorderSurface {
   id: settingsCard
 
-  // Rendered state (owned by Panel.qml).
+  // Rendered state (owned by Panel.qml). The card writes back through the
+  // signals below; it never mutates the store.
   property bool settingsOpen: false
   property bool settingsBusy: false
   property bool editEnabled: true
+  property int editInterval: 15
+  property int editDelay: 0
+  property string editFolder: ""
+  property bool editManageOutside: true
+  property bool editMoveOnIntegration: true
   property var strings
   property color foreground
   property color dim
@@ -24,14 +33,27 @@ BorderSurface {
 
   // The enable toggle flipped (the panel flips its working copy).
   signal enableToggled()
-  // Save pressed.
+  // The move-into-folder toggle flipped.
+  signal moveOnIntegrateToggled()
+  // The manage-outside-folder toggle flipped.
+  signal manageOutsideToggled()
+  // The folder field was edited (the panel keeps the raw text).
+  signal folderEdited(string value)
+  // The cadence number fields were moved (the card never mutates the
+  // panel's working copies itself — Panel owns them).
+  signal intervalEdited(int value)
+  signal delayEdited(int value)
+  // Save pressed — or Enter held in the folder field (the field consumes
+  // the key, so it cannot reach the panel's key catcher).
   signal saveRequested()
 
-  // Whether either cadence field's inner editor holds focus (Panel's
-  // key-catcher guard reads this).
+  // Whether any field inside the card holds focus (Panel's key-catcher guard
+  // reads this). The folder field must count: its raw TextInput swallows
+  // the shortcut letters the panel would otherwise fire on keystroke.
   readonly property bool anyFieldFocused:
-    (settingsNumbersLoader.item
-     ? settingsNumbersLoader.item.anyFieldFocused : false)
+    folderField.activeFocus
+    || (settingsNumbersLoader.item
+        ? settingsNumbersLoader.item.anyFieldFocused : false)
 
   width: parent.width
   visible: settingsOpen
@@ -52,6 +74,112 @@ BorderSurface {
       font.family: settingsCard.fontFamily
       font.pixelSize: Style.font.bodySmall
       font.bold: true
+    }
+
+    // ---- file management -------------------------------------------
+    PanelSectionHeader {
+      text: settingsCard.strings.settingsFiles
+      foreground: settingsCard.foreground
+      width: parent.width
+    }
+
+    Text {
+      text: settingsCard.strings.defaultFolderLabel
+      color: settingsCard.foreground
+      font.family: settingsCard.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+
+    SafeTextField {
+      id: folderField
+      placeholderText: settingsCard.strings.defaultFolderLabel
+      foreground: settingsCard.foreground
+      accent: Color.accent
+      font.family: settingsCard.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      implicitHeight: Math.max(Style.spacing.controlHeight, Style.font.body + Style.spacing.controlPaddingY * 2)
+      width: parent.width
+      enabled: !settingsCard.settingsBusy
+      value: settingsCard.editFolder
+      onEdited: function(v) { settingsCard.folderEdited(v) }
+      onAccepted: settingsCard.saveRequested()
+    }
+
+    Text {
+      text: settingsCard.strings.settingsFolderHint
+      color: settingsCard.dim
+      font.family: settingsCard.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
+    }
+
+    Row {
+      width: parent.width
+      spacing: Style.spacing.sm
+
+      Text {
+        text: settingsCard.strings.moveOnIntegrateLabel
+        color: settingsCard.foreground
+        font.family: settingsCard.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+        width: parent.width - moveToggle.width - Style.spacing.sm
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      ToggleSwitch {
+        id: moveToggle
+        checked: settingsCard.editMoveOnIntegration
+        foreground: settingsCard.foreground
+        accent: Color.accent
+        enabled: !settingsCard.settingsBusy
+        anchors.verticalCenter: parent.verticalCenter
+        onToggled: settingsCard.moveOnIntegrateToggled()
+      }
+    }
+
+    Text {
+      text: settingsCard.strings.settingsMoveHint
+      color: settingsCard.dim
+      font.family: settingsCard.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
+    }
+
+    Row {
+      width: parent.width
+      spacing: Style.spacing.sm
+
+      Text {
+        text: settingsCard.strings.manageOutsideLabel
+        color: settingsCard.foreground
+        font.family: settingsCard.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+        width: parent.width - outsideToggle.width - Style.spacing.sm
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      ToggleSwitch {
+        id: outsideToggle
+        checked: settingsCard.editManageOutside
+        foreground: settingsCard.foreground
+        accent: Color.accent
+        enabled: !settingsCard.settingsBusy
+        anchors.verticalCenter: parent.verticalCenter
+        onToggled: settingsCard.manageOutsideToggled()
+      }
+    }
+
+    Text {
+      text: settingsCard.strings.settingsOutsideHint
+      color: settingsCard.dim
+      font.family: settingsCard.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+      width: parent.width
     }
 
     // ---- update-check cadence ---------------------------------------
@@ -146,7 +274,7 @@ BorderSurface {
         accent: Color.accent
         fontFamily: settingsCard.fontFamily
         Component.onCompleted: field.editable = false
-        onModified: function(v) { settingsCard.editInterval = v }
+        onModified: function(v) { settingsCard.intervalEdited(v) }
       }
 
       NumberField {
@@ -160,7 +288,7 @@ BorderSurface {
         accent: Color.accent
         fontFamily: settingsCard.fontFamily
         Component.onCompleted: field.editable = false
-        onModified: function(v) { settingsCard.editDelay = v }
+        onModified: function(v) { settingsCard.delayEdited(v) }
       }
     }
   }

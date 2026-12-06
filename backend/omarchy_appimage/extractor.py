@@ -36,7 +36,12 @@ MAX_ICON_BYTES = 8 * 1024 * 1024
 
 # Extraction quotas (aggregate, enforced on the pre-extraction listing
 # and again as a post-extraction backstop while sanitizing).
-MAX_EXTRACT_FILES = 20_000
+# LOCAL PATCH (upstream glasschan/appimage-for-omarchy#67): 20_000 is too low
+# for large runtime trees — Rayforge 1.14.0 carries 32,472 inodes. Raised to
+# 500_000 for headroom over whole-class Electron/Qt runtimes; the byte cap, the
+# post-extraction backstop and per-block decompress caps are unchanged, so an
+# extraction bomb is still bounded by 512 MiB of stored payload.
+MAX_EXTRACT_FILES = 500_000
 MAX_EXTRACT_BYTES = 512 * 1024 * 1024
 
 # Shared total-failure verdict for _open_source.

@@ -196,7 +196,14 @@ Panel {
   property bool editEnabled: true
   property int editInterval: 360
   property int editDelay: 5
+  property string editFolder: ""
+  property bool editManageOutside: true
+  property bool editMoveOnIntegration: true
   property var pendingSettingKeys: []
+  // Set when the pending queue changes which files the listing can see
+  // (folder or the outside-containment rule) — the chain re-lists after it
+  // finishes instead of only re-reading --settings.
+  property bool pendingSettingRelist: false
 
   // Per-app source editor: one editor at a time, keyed by desktop_id. Field
   // values live as strings ("true"/"false" for bools) so the Save argv can
@@ -433,7 +440,10 @@ Panel {
         Model.clearError()
         return
       }
-      Model.setError(strings.backendMissing)
+      // LOCAL PATCH (#69): tag the subject so a later successful listing can
+      // retire this one (noteOutcome) — a listing's failure is a listing's own
+      // business, and it used to be retired by the unconditional clearError().
+      Model.setError(strings.backendMissing, subject)
       return
     }
     // A genuine error document (exit != 0) beats stderr for copy quality;
@@ -468,7 +478,9 @@ Panel {
     // The card's success path clears pythonMissing before refreshing.
     if (root.pythonStateKnown && root.pythonMissing) return
     if (backendCommand.length === 0) {
-      Model.setError(strings.backendMissing)
+      // LOCAL PATCH (#69): a listing failure, so name it as one — the next
+      // listing that works retires it, instead of the poll clearing every error.
+      Model.setError(strings.backendMissing, Model.LISTING_SUBJECT)
       syncFromModel()
       return
     }
@@ -484,12 +496,17 @@ Panel {
           // failure banner; clearing here would erase it before it paints.
           var settled = Model.setItems(
                 parsed.items, parsed.runtime, refreshStartedMs)
-          if (settled !== true) Model.clearError()
+          // LOCAL PATCH (#69): a listing is an outcome only for a previous
+          // LISTING failure. An integrate/update/launch failure raised in this
+          // visit belongs to its own operation (PanelJobs.noteOutcome retires
+          // those) or to the visit (dismissNotices) — clearing unconditionally
+          // here erased the integrate error a few hundred ms after it appeared.
+          if (settled !== true) Model.noteOutcome(Model.LISTING_SUBJECT)
         } else {
-          Model.setError(parsed.error)
+          Model.setError(parsed.error, Model.LISTING_SUBJECT)
         }
       } else {
-        reportFailure(result, "list")
+        reportFailure(result, "list", { id: Model.LISTING_SUBJECT, name: "" })
       }
       syncFromModel()
       // The row set may have changed (first-ever open, post-install):
@@ -707,6 +724,9 @@ Panel {
     editEnabled = Model.state.settings.enabled
     editInterval = Model.state.settings.intervalMinutes
     editDelay = Model.state.settings.delayMinutes
+    editFolder = Model.state.settings.defaultFolder
+    editManageOutside = Model.state.settings.manageOutside
+    editMoveOnIntegration = Model.state.settings.moveOnIntegrate
   }
 
   // Re-read --settings from the backend so the card shows truth (opening
@@ -732,25 +752,35 @@ Panel {
     })
   }
 
-  // Save the cadence: one --set-setting per changed key, then re-read the
-  // document so the card (and the service, via the settingsRevision bump)
-  // converges on what the backend actually stored.
+  // Save the working copy: one --set-setting per changed key, then re-read
+  // the document so the card (and the service, via the settingsRevision bump)
+  // converges on what the backend actually stored. The queue is diffed in the
+  // shared model so its keys and floors are testable; an invalid folder is
+  // refused here rather than letting the backend's usage error abort the
+  // whole chain.
   function saveSettings() {
     if (settingsBusy) return
-    var queue = []
-    if (editEnabled !== Model.state.settings.enabled)
-      queue.push("update_check_enabled=" + (editEnabled ? "true" : "false"))
-    if (Math.max(15, editInterval) !== Model.state.settings.intervalMinutes)
-      queue.push("update_check_interval_minutes=" + Math.max(15, editInterval))
-    if (Math.max(0, editDelay) !== Model.state.settings.delayMinutes)
-      queue.push("update_check_delay_minutes=" + Math.max(0, editDelay))
-    if (queue.length === 0) {
+    var diff = Model.settingsDiff(Model.state.settings, {
+      enabled: editEnabled,
+      intervalMinutes: editInterval,
+      delayMinutes: editDelay,
+      defaultFolder: editFolder,
+      manageOutside: editManageOutside,
+      moveOnIntegrate: editMoveOnIntegration
+    })
+    if (diff.invalid.length > 0) {
+      Model.setError(strings.settingsFolderInvalid)
+      syncFromModel()
+      return
+    }
+    if (diff.queue.length === 0) {
       Model.setStatus(strings.settingsSaved)
       syncFromModel()
       return
     }
     settingsBusy = true
-    pendingSettingKeys = queue
+    pendingSettingKeys = diff.queue
+    pendingSettingRelist = Model.settingsQueueRelists(diff.queue)
     runNextSettingSave()
   }
 
@@ -762,6 +792,13 @@ Panel {
       loadSettingsCard()
       Model.setStatus(strings.settingsSaved)
       syncFromModel()
+      // The folder and the outside rule decide which files the listing
+      // sees: without a re-list the rows would keep the pre-save containment
+      // for a full visit.
+      if (pendingSettingRelist) {
+        pendingSettingRelist = false
+        refresh()
+      }
       return
     }
     var kv = pendingSettingKeys.shift()
@@ -1256,12 +1293,24 @@ Panel {
             settingsOpen: root.settingsOpen
             settingsBusy: root.settingsBusy
             editEnabled: root.editEnabled
+            editInterval: root.editInterval
+            editDelay: root.editDelay
+            editFolder: root.editFolder
+            editManageOutside: root.editManageOutside
+            editMoveOnIntegration: root.editMoveOnIntegration
             strings: root.strings
             foreground: root.foreground
             dim: root.dim
             fontFamily: root.fontFamily
             controlHeight: root.controlHeight
             onEnableToggled: root.editEnabled = !root.editEnabled
+            onFolderEdited: function(v) { root.editFolder = v }
+            onIntervalEdited: function(v) { root.editInterval = v }
+            onDelayEdited: function(v) { root.editDelay = v }
+            onMoveOnIntegrateToggled:
+              root.editMoveOnIntegration = !root.editMoveOnIntegration
+            onManageOutsideToggled:
+              root.editManageOutside = !root.editManageOutside
             onSaveRequested: root.saveSettings()
           }
 

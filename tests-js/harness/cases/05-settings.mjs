@@ -22,9 +22,72 @@ export function run() {
   check("settings floors", flooredSettings.settings.intervalMinutes === 15
     && flooredSettings.settings.delayMinutes === 0)
 
+  // The file-management keys ride the same document: parsed and mapped.
+  check("settings file keys parsed from the capture",
+    settings.settings.defaultFolder === "~/AppImages"
+    && settings.settings.manageOutside === true
+    && settings.settings.moveOnIntegrate === true)
+
+  // Tolerant defaults for an older backend that omits those keys.
+  const oldBackend = Model.parseSettingsJson(
+    '{"settings":{"update_check_interval_minutes":30}}')
+  check("settings file-key defaults", oldBackend.ok === true
+    && oldBackend.settings.defaultFolder === "~/AppImages"
+    && oldBackend.settings.manageOutside === true
+    && oldBackend.settings.moveOnIntegrate === true)
+
+  // The folder is trimmed like everything else; a missing value stays "".
+  const trimmed = Model.parseSettingsJson(
+    '{"settings":{"appimages_default_folder":"  /opt/apps  "}}')
+  check("settings folder trimmed", trimmed.settings.defaultFolder === "/opt/apps")
+
   Model.applySettings(settings.settings)
   check("applySettings stores", Model.state.settings.enabled === true
-    && Model.state.settings.intervalMinutes === 360 && Model.state.settings.delayMinutes === 5)
+    && Model.state.settings.intervalMinutes === 360 && Model.state.settings.delayMinutes === 5
+    && Model.state.settings.defaultFolder === "~/AppImages"
+    && Model.state.settings.manageOutside === true
+    && Model.state.settings.moveOnIntegrate === true)
+
+  // ---- the save-chain diff ─────────────────────────────────────────────────
+  const stored = { enabled: false, intervalMinutes: 60, delayMinutes: 5,
+                   defaultFolder: "~/AppImages", manageOutside: true,
+                   moveOnIntegrate: true }
+
+  // A no-op working copy saves nothing.
+  check("settingsDiff: identical working copy is empty",
+    Model.settingsDiff(stored, {
+      enabled: false, intervalMinutes: 60, delayMinutes: 5,
+      defaultFolder: "~/AppImages", manageOutside: true, moveOnIntegrate: true
+    }).queue.length === 0)
+
+  // Each changed key produces its --set-setting token; floors clamp first.
+  check("settingsDiff: the changed keys",
+    Model.settingsDiff(stored, {
+      enabled: true, intervalMinutes: 5, delayMinutes: -9,
+      defaultFolder: "/opt/apps", manageOutside: false, moveOnIntegrate: false
+    }).queue.join(",") === (
+      "update_check_enabled=true,update_check_interval_minutes=15," +
+      "update_check_delay_minutes=0,appimages_default_folder=/opt/apps," +
+      "manage_files_outside_default_folder=false," +
+      "move_appimage_on_integration=false"))
+
+  // An empty working copy of the folder is a no-op, not a bogus write; a
+  // relative folder is rejected in `invalid` instead of aborting the chain.
+  const relative = Model.settingsDiff(stored, { defaultFolder: "relative/path" })
+  check("settingsDiff: a relative folder is reported, not queued",
+    relative.queue.length === 0 && relative.invalid.indexOf("appimages_default_folder") !== -1)
+
+  check("settingsFolderValid", Model.settingsFolderValid("~/AppImages") === true
+    && Model.settingsFolderValid("/opt/apps/x") === true
+    && Model.settingsFolderValid("relative/apps") === false
+    && Model.settingsFolderValid("") === false)
+
+  check("settingsQueueRelists: folder and outside-rule change the list",
+    Model.settingsQueueRelists(["appimages_default_folder=/opt/apps"]) === true
+    && Model.settingsQueueRelists(["manage_files_outside_default_folder=false"]) === true
+    && Model.settingsQueueRelists(["update_check_enabled=false"]) === false
+    && Model.settingsQueueRelists([]) === false)
+
   const revisionAfterFirst = Model.state.settingsRevision
   Model.applySettings({ enabled: false, intervalMinutes: 60, delayMinutes: 0 })
   check("applySettings bumps revision", Model.state.settingsRevision === revisionAfterFirst + 1

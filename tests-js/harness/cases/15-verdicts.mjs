@@ -116,6 +116,39 @@ export function run() {
   check("#47 dropping an unarmed verdict is harmless",
     Model.dropLaunchVerdict() === false && Model.state.launchVerdict === null)
 
+  // ---- #69 a listing retires only a previous listing ------------------------
+  // The listing callback cleared the shared error unconditionally, so the
+  // 10 s poll erased an integrate failure a few hundred ms after it was
+  // raised — the reporter never got to read it. A listing is an outcome only
+  // for a previous LISTING failure; other notices are retired by their own
+  // operation (PanelJobs.noteOutcome) or by the visit (dismissNotices).
+  Model.clearError()
+  Model.setError("Backend call failed (list)", Model.LISTING_SUBJECT)
+  Model.noteOutcome(Model.LISTING_SUBJECT)
+  check("#69 a listing retires a previous listing failure",
+    Model.state.lastError === "" && Model.state.lastErrorSubject === "")
+  Model.setError("extraction quota exceeded: superblock shows 32472 inodes", "")
+  Model.noteOutcome(Model.LISTING_SUBJECT)
+  check("#69 a listing never retires another operation's failure",
+    Model.state.lastError.indexOf("quota") !== -1
+    && Model.state.lastErrorSubject === "")
+  Model.clearError()
+
+  // The one failure a listing MAY retire beyond its own: the "did not start"
+  // banner of an app this same listing sees running. Scoped to that app, which
+  // is what refresh()'s unconditional clearError() achieved only by erasing
+  // every other notice on screen too.
+  Model.armLaunchVerdict("launch.desktop", armedAt + 40)
+  Model.setItems([launchRow({ running: false })], { fuse2: "present" }, armedAt + 41)
+  check("#69 a dead launch still names the app",
+    Model.state.lastErrorSubject === "launch.desktop")
+  Model.armLaunchVerdict("launch.desktop", armedAt + 42)
+  check("#69 a running row retires that app's launch failure",
+    Model.setItems([launchRow({ running: true })],
+                   { fuse2: "present" }, armedAt + 43) === false
+    && Model.state.lastError === "")
+  Model.clearError()
+
   // ---- #50 the pending verdict survives the listing -------------------------
   // The verdict used to have two owners: the check response set it and the
   // next listing (polled every 10 s) overwrote it with "no update", so the
