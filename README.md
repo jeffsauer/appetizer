@@ -274,7 +274,7 @@ not just a substring; when several assets match, the local architecture
 is preferred.
 
 Per-app sources live in
-`$XDG_CONFIG_HOME/io.github.glasschan.appimage/apps.ini` (GearLever-
+`$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` (GearLever-
 compatible INI); global settings in `…/settings.json` —
 `update_check_enabled`, `update_check_interval_minutes` (minimum 15) and
 `update_check_delay_minutes`, all writable via `--set-setting`.
@@ -294,7 +294,7 @@ re-reads the backend's durable record — so it does not appear and vanish
 as the panel refreshes, and it goes away when the update is applied.
 While a job runs, its row shows live progress (percent, plus a byte pair
 when the source declares a real download size). A job's state lives in a
-small document on disk (`$XDG_STATE_HOME/io.github.glasschan.appimage/
+small document on disk (`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/
 jobs/`), so closing the panel — or restarting the shell mid-download —
 loses nothing: reopening shows the job still running, and a job whose
 updater died (or whose heartbeat went quiet) shows an interrupted notice
