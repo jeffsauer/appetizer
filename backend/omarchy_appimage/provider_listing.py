@@ -171,7 +171,14 @@ class ListingMixin:
             except Exception as e:
                 logging.warning('%s: %s', desktop_path, e)
 
-        return output
+        # The panel presents the installed list as a stable, screen-friendly
+        # order: alphabetical by display name (case-insensitive), with the
+        # image path as a deterministic tie-breaker. os.listdir order is
+        # arbitrary and would otherwise make the list reshuffle between
+        # polls.
+        return sorted(output,
+                      key=lambda el: ((el.name or '').lower(),
+                                      el.file_path or ''))
 
     def list_stale_records(self) -> list:
         """Integration records whose .desktop file is gone.
