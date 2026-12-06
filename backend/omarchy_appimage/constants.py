@@ -9,8 +9,10 @@ import os
 APP_ID = 'io.github.jeffsauer.appimage-bar-widget'
 APP_NAME = 'AppImage Bar Widget'
 
-# Mirror of GearLever's `appimages-default-folder` GSettings default.
-DEFAULT_APPIMAGES_FOLDER = '~/AppImages'
+# A deliberate local default: Omarchy's app folder. GearLever defaults
+# to ~/AppImages; this plugin prefers ~/Applications so AppImages live
+# beside regular applications.
+DEFAULT_APPIMAGES_FOLDER = '~/Applications'
 
 # Mirror of GearLever's `manage-files-outside-default-folder` default.
 DEFAULT_MANAGE_OUTSIDE = True

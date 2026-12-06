@@ -29,7 +29,7 @@ class SettingsCliTests(FakeXDGTestCase):
     def test_settings_plain_text(self):
         result = self.run_cli('--settings')
         self.assertEqual(result.returncode, 0)
-        self.assertIn('appimages_default_folder: ~/AppImages', result.stdout)
+        self.assertIn('appimages_default_folder: ~/Applications', result.stdout)
 
     def test_set_setting_roundtrip(self):
         result = self.run_cli('--set-setting',

@@ -53,7 +53,7 @@ def get_setting(key: str, default=None):
 
 
 def appimages_folder() -> str:
-    """Absolute path of the managed AppImages folder (default ~/AppImages),
+    """Absolute path of the managed AppImages folder (default ~/Applications),
     with `~` expanded like GearLever's _get_appimages_default_destination_path."""
     folder = load_settings()['appimages_default_folder']
     return os.path.abspath(os.path.expanduser(folder))

@@ -170,7 +170,7 @@ python3 backend/main.py --first-run-integrate --json
 On the first run after the plugin is enabled, the service runs the
 one-shot `--first-run-integrate` sweep: every `*.appimage` file found
 directly in the managed folder (`appimages_default_folder`, default
-`~/AppImages`) is integrated **in place** — the file keeps its own path
+`~/Applications`) is integrated **in place** — the file keeps its own path
 and bytes, only its `.desktop` entry, icon and `apps.ini` record are
 written, and the file is never copied, moved or renamed. Already-integrated
 files (backed by a `.desktop` entry) are skipped, and per-file failures

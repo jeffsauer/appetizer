@@ -24,7 +24,7 @@ export function run() {
 
   // The file-management keys ride the same document: parsed and mapped.
   check("settings file keys parsed from the capture",
-    settings.settings.defaultFolder === "~/AppImages"
+    settings.settings.defaultFolder === "~/Applications"
     && settings.settings.manageOutside === true
     && settings.settings.moveOnIntegrate === true)
 
@@ -32,7 +32,7 @@ export function run() {
   const oldBackend = Model.parseSettingsJson(
     '{"settings":{"update_check_interval_minutes":30}}')
   check("settings file-key defaults", oldBackend.ok === true
-    && oldBackend.settings.defaultFolder === "~/AppImages"
+    && oldBackend.settings.defaultFolder === "~/Applications"
     && oldBackend.settings.manageOutside === true
     && oldBackend.settings.moveOnIntegrate === true)
 
@@ -44,20 +44,20 @@ export function run() {
   Model.applySettings(settings.settings)
   check("applySettings stores", Model.state.settings.enabled === true
     && Model.state.settings.intervalMinutes === 360 && Model.state.settings.delayMinutes === 5
-    && Model.state.settings.defaultFolder === "~/AppImages"
+    && Model.state.settings.defaultFolder === "~/Applications"
     && Model.state.settings.manageOutside === true
     && Model.state.settings.moveOnIntegrate === true)
 
   // ---- the save-chain diff ─────────────────────────────────────────────────
   const stored = { enabled: false, intervalMinutes: 60, delayMinutes: 5,
-                   defaultFolder: "~/AppImages", manageOutside: true,
+                   defaultFolder: "~/Applications", manageOutside: true,
                    moveOnIntegrate: true }
 
   // A no-op working copy saves nothing.
   check("settingsDiff: identical working copy is empty",
     Model.settingsDiff(stored, {
       enabled: false, intervalMinutes: 60, delayMinutes: 5,
-      defaultFolder: "~/AppImages", manageOutside: true, moveOnIntegrate: true
+      defaultFolder: "~/Applications", manageOutside: true, moveOnIntegrate: true
     }).queue.length === 0)
 
   // Each changed key produces its --set-setting token; floors clamp first.
@@ -77,7 +77,7 @@ export function run() {
   check("settingsDiff: a relative folder is reported, not queued",
     relative.queue.length === 0 && relative.invalid.indexOf("appimages_default_folder") !== -1)
 
-  check("settingsFolderValid", Model.settingsFolderValid("~/AppImages") === true
+  check("settingsFolderValid", Model.settingsFolderValid("~/Applications") === true
     && Model.settingsFolderValid("/opt/apps/x") === true
     && Model.settingsFolderValid("relative/apps") === false
     && Model.settingsFolderValid("") === false)

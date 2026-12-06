@@ -247,8 +247,9 @@ def _is_own_exe(exe: str, wanted_realpath: str) -> bool:
     """The parent rule: this process's exe IS the AppImage.
 
     Both sides are realpath-normalised, because an install directory is
-    routinely a symlink (~/Applications -> ~/AppImages) while /proc and
-    `ps` report whichever spelling the process was started with. The
+    routinely a symlink (the managed folder may alias wherever the
+    AppImages actually live) while /proc and `ps` report whichever
+    spelling the process was started with. The
     normalisation is also what keeps an exe rendered `<path> (deleted)`
     out of the match. This is the ONE rule `running` and `running_pids`
     both answer through."""

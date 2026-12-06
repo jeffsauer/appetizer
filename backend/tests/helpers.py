@@ -82,7 +82,7 @@ class FakeXDGTestCase(unittest.TestCase):
 
     @property
     def managed_dir(self) -> str:
-        return os.path.join(self.home, 'AppImages')
+        return os.path.join(self.home, 'Applications')
 
     @property
     def applications_dir(self) -> str:

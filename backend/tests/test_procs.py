@@ -302,9 +302,9 @@ class PidsForTests(unittest.TestCase):
         self.assertEqual(probe.scans, 0)
 
     def test_symlinked_install_directory_matches_both_ways(self):
-        # finding 7: ~/Applications -> ~/AppImages. `ps` and /proc can
-        # render the exe either way round, so both sides of the parent
-        # comparison are realpath-normalised
+        # finding 7: the install directory is routinely a symlink. `ps`
+        # and /proc can render the exe either way round, so both sides of
+        # the parent comparison are realpath-normalised
         root = tempfile.mkdtemp(prefix='omarchy-appimage-link-')
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         real_dir = os.path.join(root, 'AppImages')

@@ -304,7 +304,7 @@ the job installing a file with no installation record.
 
 Removes an integrated app. `<target>` is resolved in this order:
 
-1. exact AppImage file path (e.g. `~/AppImages/neovim.appimage`)
+1. exact AppImage file path (e.g. `~/Applications/neovim.appimage`)
 2. desktop id, with or without `.desktop` (e.g. `neovim` or `neovim.desktop`)
 3. desktop `Name`, case-insensitive (e.g. `Neovim (v0.11.3)`)
 4. the desktop id of a **stale record** — an `apps.ini` record whose
@@ -337,7 +337,7 @@ per-app errors are logged (stderr) and skipped.
 - Plain text (real output):
 
   ```
-  Neovim [Update available, GithubUpdater]   /home/user/AppImages/neovim.appimage
+  Neovim [Update available, GithubUpdater]   /home/user/Applications/neovim.appimage
   ```
 
   or `No updates available` (exit 0).
@@ -345,7 +345,7 @@ per-app errors are logged (stderr) and skipped.
 - JSON (real example output):
 
 ```json
-{"schema_version": 1, "updates": [{"name": "Neovim (v0.11.3)", "path": "/home/user/AppImages/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}]}
+{"schema_version": 1, "updates": [{"name": "Neovim (v0.11.3)", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}]}
 ```
 
 Like `--fetch-updates`, a completed sweep writes the durable check
@@ -465,19 +465,19 @@ byte is downloaded.
 Real example output (success):
 
 ```json
-{"schema_version": 1, "result": "updated", "message": "/home/user/AppImages/neovim.appimage was updated successfully", "app": {"name": "Neovim", "path": "/home/user/AppImages/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": null, "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}, "downloaded_bytes": 10996237}
+{"schema_version": 1, "result": "updated", "message": "/home/user/Applications/neovim.appimage was updated successfully", "app": {"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": null, "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}, "downloaded_bytes": 10996237}
 ```
 
 Real example output (up-to-date):
 
 ```json
-{"schema_version": 1, "result": "up-to-date", "app": {"name": "Neovim", "path": "/home/user/AppImages/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}}
+{"schema_version": 1, "result": "up-to-date", "app": {"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}}
 ```
 
 Real example output (skipped-running, exit 0):
 
 ```json
-{"schema_version": 1, "result": "skipped-running", "message": "/home/user/AppImages/neovim.appimage was skipped because the application is running; pass --kill-running to close it and update, or --force to replace it in place", "app": <app>}
+{"schema_version": 1, "result": "skipped-running", "message": "/home/user/Applications/neovim.appimage was skipped because the application is running; pass --kill-running to close it and update, or --force to replace it in place", "app": <app>}
 ```
 
 ### `--update <target> --async [--yes] [--keep-both] [--force] [--kill-running] [--json]`
@@ -652,7 +652,7 @@ update string**).
 Real example output (set):
 
 ```json
-{"schema_version": 1, "result": "set", "app": {"name": "Neovim (v0.11.3)", "path": "/home/user/AppImages/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "exec_arguments": "%F"}, "manager": "StaticFileUpdater", "config": {"url": "https://example.com/nvim.appimage"}}
+{"schema_version": 1, "result": "set", "app": {"name": "Neovim (v0.11.3)", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "exec_arguments": "%F"}, "manager": "StaticFileUpdater", "config": {"url": "https://example.com/nvim.appimage"}}
 ```
 
 ### `--get-update-source <target> [--json]`
@@ -743,7 +743,7 @@ next sweep announce the same release again.
 Real example output (update available, first run, notification delivered):
 
 ```json
-{"schema_version": 1, "updates": [{"name": "Neovim (v0.11.3)", "path": "/home/user/AppImages/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}], "notified": true, "offline": false}
+{"schema_version": 1, "updates": [{"name": "Neovim (v0.11.3)", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}], "notified": true, "offline": false}
 ```
 
 Second run with no change: same shape, `"notified": false`.
@@ -920,7 +920,7 @@ Current settings (defaults merged with `settings.json`).
 Real example output:
 
 ```json
-{"schema_version": 1, "settings": {"appimages_default_folder": "~/AppImages", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 360, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 360, "update_check_delay_minutes": 5}}
 ```
 
 Plain text: one `key: value` line per setting.
@@ -937,13 +937,13 @@ Validation: booleans accept `1/true/yes/on` and `0/false/no/off`;
 Real example output:
 
 ```json
-{"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/AppImages", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
 ```
 
 ### `--first-run-integrate [--json]`
 
 The one-shot first-run sweep: integrates every AppImage found directly in
-the managed folder (`appimages_default_folder`, the default `~/AppImages`),
+the managed folder (`appimages_default_folder`, the default `~/Applications`),
 in place — a file keeps its own path and bytes, and only its `.desktop`
 entry, icon and `apps.ini` record are written (never copied, moved or
 renamed). Already-integrated files (backed by a `.desktop` entry whose
@@ -1156,7 +1156,7 @@ Real example output (app with an embedded `gh-releases-zsync` string; the
 custom-config case looks the same with `embedded_source: false`):
 
 ```json
-{"schema_version": 1, "installed": [{"name": "Neovim", "path": "/home/user/AppImages/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": "GithubUpdater", "embedded_source": true, "running": false, "running_pids": 0, "exec_arguments": "%F", "launch_argv": ["env", "DESKTOPINTEGRATION=1", "/home/user/AppImages/neovim.appimage"], "launch_scale_argv": ["/home/user/AppImages/neovim.appimage"]}], "runtime": {"fuse2": "present"}}
+{"schema_version": 1, "installed": [{"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": "GithubUpdater", "embedded_source": true, "running": false, "running_pids": 0, "exec_arguments": "%F", "launch_argv": ["env", "DESKTOPINTEGRATION=1", "/home/user/Applications/neovim.appimage"], "launch_scale_argv": ["/home/user/Applications/neovim.appimage"]}], "runtime": {"fuse2": "present"}}
 ```
 
 Empty list:
@@ -1192,7 +1192,7 @@ Other `result` values: `already-integrated` (exit 0, app unchanged).
 Real example output (local file):
 
 ```json
-{"schema_version": 1, "result": "preview", "source": {"kind": "local", "input": "/home/user/Downloads/nvim.appimage"}, "verification": {"method": "none", "reduced_assurance": false, "note": "no download: the local file itself is integrated (AppImage magic-byte check only)"}, "destination": {"folder": "/home/user/AppImages", "filename": "neovim.appimage", "path": "/home/user/AppImages/neovim.appimage"}, "app": {"name": "Neovim", "version": "v0.11.3"}, "already_integrated": false, "name_conflict": false, "advisory": true}
+{"schema_version": 1, "result": "preview", "source": {"kind": "local", "input": "/home/user/Downloads/nvim.appimage"}, "verification": {"method": "none", "reduced_assurance": false, "note": "no download: the local file itself is integrated (AppImage magic-byte check only)"}, "destination": {"folder": "/home/user/Applications", "filename": "neovim.appimage", "path": "/home/user/Applications/neovim.appimage"}, "app": {"name": "Neovim", "version": "v0.11.3"}, "already_integrated": false, "name_conflict": false, "advisory": true}
 ```
 
 ### `--remove <target> --yes --json` (success)
@@ -1210,13 +1210,13 @@ Real example output (local file):
 Real example output (scan with one integration and one skip):
 
 ```json
-{"schema_version": 1, "result": "done", "first_run": true, "folder": "/home/user/AppImages", "summary": {"total": 2, "integrated": 1, "skipped": 1, "failed": 0}, "integrated": [{"file_path": "/home/user/AppImages/nvim.appimage", "name": "Neovim", "desktop_file_path": "/home/user/.local/share/applications/neovim.desktop"}], "already_integrated": [{"file_path": "/home/user/AppImages/fakeapp.appimage", "name": "Fake App"}], "failed": []}
+{"schema_version": 1, "result": "done", "first_run": true, "folder": "/home/user/Applications", "summary": {"total": 2, "integrated": 1, "skipped": 1, "failed": 0}, "integrated": [{"file_path": "/home/user/Applications/nvim.appimage", "name": "Neovim", "desktop_file_path": "/home/user/.local/share/applications/neovim.desktop"}], "already_integrated": [{"file_path": "/home/user/Applications/fakeapp.appimage", "name": "Fake App"}], "failed": []}
 ```
 
 Sentinel-present no-op:
 
 ```json
-{"schema_version": 1, "result": "skipped", "first_run": false, "folder": "/home/user/AppImages", "summary": {"total": 0, "integrated": 0, "skipped": 0, "failed": 0}, "integrated": [], "already_integrated": [], "failed": []}
+{"schema_version": 1, "result": "skipped", "first_run": false, "folder": "/home/user/Applications", "summary": {"total": 0, "integrated": 0, "skipped": 0, "failed": 0}, "integrated": [], "already_integrated": [], "failed": []}
 ```
 
 ### Error documents (any command with `--json`, exit code != 0)
@@ -1242,8 +1242,8 @@ meaning, so readers that ignore unknown keys are unaffected
 |---|---|
 | `$XDG_DATA_HOME/applications` (default `~/.local/share/applications`) | Generated `.desktop` entries |
 | `$XDG_DATA_HOME/Trash/{files,info}` | FreeDesktop trash used by `--remove` |
-| `~/AppImages` (managed folder) | Integrated AppImages |
-| `~/AppImages/.icons` | Extracted icons (referenced by absolute path in the desktop entry) |
+| `~/Applications` (managed folder) | Integrated AppImages |
+| `~/Applications/.icons` | Extracted icons (referenced by absolute path in the desktop entry) |
 | `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/settings.json` | User settings |
 | `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` | Per-app metadata (`[app.<md5>]`) and update sources (`[app.<md5>.update_manager]`, `manager` + config keys, booleans stored as `true`/`false`), INI format compatible with GearLever |
 | `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/updates-state.json` | Per-app pending-update record (desktop id falls back to the AppImage basename), one entry per app: `{"signature": "<available_version>|<download_size>", "installable": true \| false \| null, "path": "<absolute AppImage path>", "version": "<release version the source named, "" when it names none>"}`. An entry present means a pending release is known for that app; a legacy plain-signature entry is still read as pending, with no version and no verdict. Written by `--list-updates` and `--fetch-updates` (merged per app, never rebuilt wholesale) and retired by a successful `--update` |
@@ -1255,7 +1255,8 @@ meaning, so readers that ignore unknown keys are unaffected
 ### XDG override behaviour (required for tests/sandboxes)
 
 `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are always honoured. The managed
-folder is `$HOME/AppImages` (like GearLever's default) and follows `$HOME`;
+folder is `$HOME/Applications` (a deliberate deviation from GearLever, which
+defaults to `~/AppImages`) and follows `$HOME`;
 it can be overridden with `appimages_default_folder` in `settings.json`
 (`~` is expanded). Tests isolate everything by setting `XDG_DATA_HOME`,
 `XDG_CONFIG_HOME` and `HOME` to sandbox directories.
@@ -1264,7 +1265,7 @@ it can be overridden with `appimages_default_folder` in `settings.json`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `appimages_default_folder` | `"~/AppImages"` | Managed folder |
+| `appimages_default_folder` | `"~/Applications"` | Managed folder |
 | `manage_files_outside_default_folder` | `true` | List apps whose AppImage lives outside the managed folder |
 | `move_appimage_on_integration` | `true` | Delete the original file after integrating |
 | `update_check_enabled` | `true` | Master switch for the background update check (the service should not call `--fetch-updates` when false) |
@@ -1311,9 +1312,9 @@ Generated entries look like (real output for the neovim AppImage):
 [Desktop Entry]
 Name=Neovim (v0.11.3)
 ...
-TryExec=/home/user/AppImages/neovim.appimage
-Exec=env DESKTOPINTEGRATION=1 /usr/bin/python3 /path/to/plugin/backend/main.py --exec-with-scale /home/user/AppImages/neovim.appimage %F
-Icon=/home/user/AppImages/.icons/neovim.png
+TryExec=/home/user/Applications/neovim.appimage
+Exec=env DESKTOPINTEGRATION=1 /usr/bin/python3 /path/to/plugin/backend/main.py --exec-with-scale /home/user/Applications/neovim.appimage %F
+Icon=/home/user/Applications/.icons/neovim.png
 X-AppImage-Version=v0.11.3
 X-AppImage-Name=Neovim
 ```
