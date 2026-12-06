@@ -314,7 +314,7 @@ Item {
       return
     }
     var ctx = Backend.run(notifyProc, notifyTimer,
-      ["notify-send", "-a", "AppImage for Omarchy", "--expire-time=5000"],
+      ["notify-send", "-a", "AppImage Bar Widget", "--expire-time=5000"],
       [title, body], {}, function(result) {
         notifyCtx = null
         if (!result.ok) {

@@ -7,7 +7,7 @@
 import os
 
 APP_ID = 'io.github.jeffsauer.appimage-bar-widget'
-APP_NAME = 'AppImage for Omarchy'
+APP_NAME = 'AppImage Bar Widget'
 
 # Mirror of GearLever's `appimages-default-folder` GSettings default.
 DEFAULT_APPIMAGES_FOLDER = '~/AppImages'
