@@ -16,7 +16,7 @@ import "lib/Backend.js" as Backend
 // lifecycle members below keep the bar's widget shape contract.
 BarWidget {
   id: root
-  moduleName: "io.github.glasschan.appimage"
+  moduleName: "io.github.jeffsauer.appimage-bar-widget"
 
   // Mirrored from the shared Model store; Model has no property-change
   // notifications (it is a plain JS library), so a subscription copies the

@@ -687,7 +687,7 @@ class AsyncJobFlowTests(InProcessCliMixin, FakeXDGTestCase):
         # pre-seed a pending-notification marker: a successful job must
         # drop it (inherited from run_update, not duplicated)
         state_path = os.path.join(
-            self.config_home, 'io.github.glasschan.appimage',
+            self.config_home, 'io.github.jeffsauer.appimage-bar-widget',
             'updates-state.json')
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
         Path(state_path).write_text(

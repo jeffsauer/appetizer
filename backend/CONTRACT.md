@@ -539,13 +539,13 @@ returns immediately.
 Real example output (job-started, exit 0):
 
 ```json
-{"schema_version": 1, "result": "job-started", "desktop_id": "neovim.desktop", "job_path": "/home/user/.local/state/io.github.glasschan.appimage/jobs/neovim.json", "log_path": "/home/user/.local/state/io.github.glasschan.appimage/jobs/neovim.log", "pid": 12345}
+{"schema_version": 1, "result": "job-started", "desktop_id": "neovim.desktop", "job_path": "/home/user/.local/state/io.github.jeffsauer.appimage-bar-widget/jobs/neovim.json", "log_path": "/home/user/.local/state/io.github.jeffsauer.appimage-bar-widget/jobs/neovim.log", "pid": 12345}
 ```
 
 #### Job documents
 
 One JSON document per app at
-`$XDG_STATE_HOME/io.github.glasschan.appimage/jobs/<desktop id stem>.json`
+`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/<desktop id stem>.json`
 (`$XDG_STATE_HOME` is honoured like `XDG_DATA_HOME`/`XDG_CONFIG_HOME`,
 default `~/.local/state`). Every rewrite is atomic (temp file +
 `os.replace`) — on every phase change and progress tick, plus a heartbeat
@@ -596,7 +596,7 @@ silently (debug log only — there is no expiry notification):
   dir in the CLI's foreground, so the listing hook sweeps at most once
   per `janitor.SWEEP_THROTTLE_SECONDS` = **300 s**
   (`janitor.sweep_throttled()`, recorded in
-  `$XDG_STATE_HOME/io.github.glasschan.appimage/last-sweep` — the plugin
+  `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` — the plugin
   state dir, never the temp area the sweep cleans). A **missing or
   corrupt marker sweeps** (the throttle is an optimisation, never a
   precondition). An async job start still sweeps **unconditionally**
@@ -1179,12 +1179,12 @@ meaning, so readers that ignore unknown keys are unaffected
 | `$XDG_DATA_HOME/Trash/{files,info}` | FreeDesktop trash used by `--remove` |
 | `~/AppImages` (managed folder) | Integrated AppImages |
 | `~/AppImages/.icons` | Extracted icons (referenced by absolute path in the desktop entry) |
-| `$XDG_CONFIG_HOME/io.github.glasschan.appimage/settings.json` | User settings |
-| `$XDG_CONFIG_HOME/io.github.glasschan.appimage/apps.ini` | Per-app metadata (`[app.<md5>]`) and update sources (`[app.<md5>.update_manager]`, `manager` + config keys, booleans stored as `true`/`false`), INI format compatible with GearLever |
-| `$XDG_CONFIG_HOME/io.github.glasschan.appimage/updates-state.json` | Per-app pending-update record (desktop id falls back to the AppImage basename), one entry per app: `{"signature": "<available_version>|<download_size>", "installable": true \| false \| null, "path": "<absolute AppImage path>", "version": "<release version the source named, "" when it names none>"}`. An entry present means a pending release is known for that app; a legacy plain-signature entry is still read as pending, with no version and no verdict. Written by `--list-updates` and `--fetch-updates` (merged per app, never rebuilt wholesale) and retired by a successful `--update` |
-| `$XDG_STATE_HOME/io.github.glasschan.appimage/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
-| `$XDG_STATE_HOME/io.github.glasschan.appimage/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
-| `$XDG_STATE_HOME/io.github.glasschan.appimage/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
+| `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/settings.json` | User settings |
+| `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` | Per-app metadata (`[app.<md5>]`) and update sources (`[app.<md5>.update_manager]`, `manager` + config keys, booleans stored as `true`/`false`), INI format compatible with GearLever |
+| `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/updates-state.json` | Per-app pending-update record (desktop id falls back to the AppImage basename), one entry per app: `{"signature": "<available_version>|<download_size>", "installable": true \| false \| null, "path": "<absolute AppImage path>", "version": "<release version the source named, "" when it names none>"}`. An entry present means a pending release is known for that app; a legacy plain-signature entry is still read as pending, with no version and no verdict. Written by `--list-updates` and `--fetch-updates` (merged per app, never rebuilt wholesale) and retired by a successful `--update` |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
 
 ### XDG override behaviour (required for tests/sandboxes)
 

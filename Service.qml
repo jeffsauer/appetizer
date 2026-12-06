@@ -26,7 +26,7 @@ Item {
 
   readonly property string homeDir: Quickshell.env("HOME") || ""
   readonly property string moduleName: manifest && manifest.id
-    ? String(manifest.id) : "io.github.glasschan.appimage"
+    ? String(manifest.id) : "io.github.jeffsauer.appimage-bar-widget"
 
   // argv for the backend CLI: the service loads before any panel, so it
   // falls back to the canonical install location like BarWidget.qml does.

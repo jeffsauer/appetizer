@@ -302,7 +302,7 @@ class StaleRecordCliTests(FakeXDGTestCase):
         return appimage, icon, missing_desktop
 
     def _apps_ini(self) -> str:
-        path = os.path.join(self.config_home, 'io.github.glasschan.appimage',
+        path = os.path.join(self.config_home, 'io.github.jeffsauer.appimage-bar-widget',
                             'apps.ini')
         if not os.path.isfile(path):
             return ''

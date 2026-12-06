@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from . import constants
 
 USER_AGENT = (f'{constants.APP_ID}/{constants.BACKEND_VERSION} '
-              '(+https://github.com/glasschan/appimage-for-omarchy)')
+              '(+https://github.com/jeffsauer/appimage-bar-widget)')
 
 DEFAULT_TIMEOUT = 20
 

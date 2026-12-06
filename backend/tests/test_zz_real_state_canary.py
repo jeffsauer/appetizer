@@ -19,7 +19,7 @@ import unittest
 _REAL_DIR = os.path.join(
     os.environ.get('XDG_STATE_HOME',
                    os.path.expanduser('~/.local/state')),
-    'io.github.glasschan.appimage')
+    'io.github.jeffsauer.appimage-bar-widget')
 _WATCHED = ('last-sweep', 'sanitized-icons.json')
 
 

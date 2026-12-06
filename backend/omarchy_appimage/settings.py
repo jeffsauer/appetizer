@@ -2,7 +2,7 @@
 #
 # Derived from GearLever (c) mijorus, GPL-3.0.
 #
-# A JSON file at $XDG_CONFIG_HOME/io.github.glasschan.appimage/settings.json.
+# A JSON file at $XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/settings.json.
 # Key names mirror the upstream GSettings keys so the semantics stay
 # comparable.
 

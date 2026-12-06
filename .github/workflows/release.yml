@@ -146,7 +146,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/io.github.glasschan.appimage-$VERSION.zip" \
+          gh release create "$GITHUB_REF_NAME" "dist/io.github.jeffsauer.appimage-bar-widget-$VERSION.zip" \
             --title "AppImage for Omarchy $VERSION" \
             --notes-file changelog.md
 
@@ -154,6 +154,6 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: io.github.glasschan.appimage-${{ steps.version.outputs.version }}
+          name: io.github.jeffsauer.appimage-bar-widget-${{ steps.version.outputs.version }}
           path: dist/*.zip
           if-no-files-found: error

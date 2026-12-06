@@ -21,8 +21,8 @@ import "lib/JobDocs.js" as JobDocs
 // in Service.qml — this panel only edits what it runs on.
 Panel {
   id: root
-  moduleName: "io.github.glasschan.appimage"
-  ipcTarget: "io.github.glasschan.appimage"
+  moduleName: "io.github.jeffsauer.appimage-bar-widget"
+  ipcTarget: "io.github.jeffsauer.appimage-bar-widget"
   // Own IPC handler: extra verbs (refresh, list) ride alongside the
   // standard lifecycle set; the base would install a second handler on the
   // same target if left enabled.
@@ -66,7 +66,7 @@ Panel {
   readonly property int jobPollMs: 3000
   // jobs.py's path rule; XDG_STATE_HOME defaults to ~/.local/state.
   readonly property string jobsDir: (Quickshell.env("XDG_STATE_HOME")
-    || (homeDir + "/.local/state")) + "/io.github.glasschan.appimage/jobs"
+    || (homeDir + "/.local/state")) + "/io.github.jeffsauer.appimage-bar-widget/jobs"
   // The panel's OWN Model namespace, handed to the controllers
   // (PanelJobs/PanelUpdates/PanelIntegrate/PanelSourceEditor/PanelPython).
   // A QML *type* instantiated by name gets its own copy of an `.pragma
@@ -1018,7 +1018,7 @@ Panel {
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
 
-    WlrLayershell.namespace: "io.github.glasschan.appimage"
+    WlrLayershell.namespace: "io.github.jeffsauer.appimage-bar-widget"
     WlrLayershell.layer: WlrLayer.Overlay
     // Exclusive while the overlay is open so Escape/`r`/`i`/`u` always work;
     // pinned keeps OnDemand so the browser keeps typing until clicked.

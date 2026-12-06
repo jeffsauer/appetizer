@@ -91,9 +91,9 @@ class FakeXDGTestCase(unittest.TestCase):
     @property
     def plugin_jobs_dir(self) -> str:
         """The plugin's job-document directory inside the sandbox
-        ($XDG_STATE_HOME/io.github.glasschan.appimage/jobs)."""
+        ($XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs)."""
         return os.path.join(self.state_home,
-                            'io.github.glasschan.appimage', 'jobs')
+                            'io.github.jeffsauer.appimage-bar-widget', 'jobs')
 
     @property
     def trash_files(self) -> str:

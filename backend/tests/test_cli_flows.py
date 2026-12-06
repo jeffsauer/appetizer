@@ -90,7 +90,7 @@ class UpdateFlowTests(InProcessCliMixin, FakeXDGTestCase):
         return mock.patch.object(net, 'fetch_json', return_value=release)
 
     def _state_path(self) -> str:
-        return os.path.join(self.config_home, 'io.github.glasschan.appimage',
+        return os.path.join(self.config_home, 'io.github.jeffsauer.appimage-bar-widget',
                             'updates-state.json')
 
     def test_update_end_to_end(self):

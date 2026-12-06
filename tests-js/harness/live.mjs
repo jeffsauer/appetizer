@@ -59,7 +59,7 @@ const build = () => {
   const staleDesktop = join(applications, "stale.desktop")
   rmSync(staleDesktop)
 
-  const configDir = join(configHome, "io.github.glasschan.appimage")
+  const configDir = join(configHome, "io.github.jeffsauer.appimage-bar-widget")
   mkdirSync(configDir, { recursive: true })
   const appsIni = join(configDir, "apps.ini")
   writeFileSync(appsIni,
