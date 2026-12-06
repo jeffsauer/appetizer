@@ -940,6 +940,53 @@ Real example output:
 {"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/AppImages", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
 ```
 
+### `--first-run-integrate [--json]`
+
+The one-shot first-run sweep: integrates every AppImage found directly in
+the managed folder (`appimages_default_folder`, the default `~/AppImages`),
+in place — a file keeps its own path and bytes, and only its `.desktop`
+entry, icon and `apps.ini` record are written (never copied, moved or
+renamed). Already-integrated files (backed by a `.desktop` entry whose
+`TryExec` names them) are skipped; per-file failures are reported in the
+document and never raised — a broken file does not abort the sweep.
+
+- **One shot per machine.** A sentinel (`first-run-integrated.json`, see
+  *Filesystem layout*) is written when the scan completes — even when
+  individual files failed — so a permanently broken image cannot make the
+  shell re-scan on every start. A run with the sentinel present is a no-op:
+  `result: "skipped"`, `first_run: false`, zero summary counts. Deleting
+  the sentinel is the explicit way to re-run the sweep (it is idempotent:
+  landed files are skipped).
+- **`--json` is the only accepted option** (the shell spawns this in
+  `--json` mode); any other `--`-prefixed argument is a usage error
+  (exit 2).
+- **Missing folder is a clean empty scan** — nothing is integrated, the
+  sentinel is written, `summary.total` is 0. A folder that exists but
+  cannot be read is a typed operation error (exit 1) — that is not an
+  empty result.
+- **Collision-free in-place ids.** Each file's desktop id is derived from
+  its embedded Name through the same sanitizer the normal naming rule
+  uses (with the source basename's stem as fallback), never from a copy
+  filename. A stem already claimed by an existing `.desktop` or `.icons`
+  file (and anything reserved earlier in the same batch) gets a plain
+  `_2`, `_3`, ... suffix in order — the source file's name is never
+  mutated, so no version-shaped candidate exists.
+- **Per-file failures** ride the document as `failed` records
+  (`{"file_path": ..., "error": ...}`): a file that fails the AppImage
+  magic-byte check is reported as `not an AppImage (magic bytes missing)`;
+  anything that fails the write is reported with its message. A sweep
+  never aborts on one file.
+- **Result shape.** The document reports `result: "done"` (first run) or
+  `result: "skipped"` (sentinel present), `first_run: true|false`, the
+  scanned `folder`, a `summary` (`total` / `integrated` / `skipped` /
+  `failed` counts), and three lists: `integrated` (`file_path`, `name`,
+  `desktop_file_path`), `already_integrated` (`file_path`, `name`) and
+  `failed` (`file_path`, `error`). Every list is always present (empty
+  when none).
+
+Plain text (no `--json`): the folder, the counts, then one `+` line per
+integrated app and one `!` line per failed app.
+
 ## Other options
 
 | Option | Meaning |
@@ -1054,7 +1101,7 @@ ignored token.
 
 | Code | Meaning |
 |---|---|
-| 0 | Success (including `--help`, "already integrated", `up-to-date`, `skipped-running`, any `--fetch-updates` outcome, and `--pick-file` `cancelled` / `unavailable` results) |
+| 0 | Success (including `--help`, "already integrated", `up-to-date`, `skipped-running`, any `--fetch-updates` outcome, any `--first-run-integrate` outcome (done or skipped), and `--pick-file` `cancelled` / `unavailable` results) |
 | 1 | Operation error (invalid file, not installed, extraction failed, download failed, file-dialog timeout/crash, ...) |
 | 2 | Usage error (unknown option, missing argument, `--json` without `--yes`, invalid setting/manager config) |
 
@@ -1154,6 +1201,24 @@ Real example output (local file):
 {"schema_version": 1, "result": "removed", "message": "<path> was removed successfully", "app": <app>}
 ```
 
+### `--first-run-integrate [--json]`
+
+```json
+{"schema_version": 1, "result": "done" | "skipped", "first_run": true|false, "folder": "<managed folder>", "summary": {"total": <int>, "integrated": <int>, "skipped": <int>, "failed": <int>}, "integrated": [{"file_path": "<abs>", "name": "<desktop Name>", "desktop_file_path": "<abs .desktop path>"}], "already_integrated": [{"file_path": "<abs>", "name": "<desktop Name>"}], "failed": [{"file_path": "<abs>", "error": "<message>"}]}
+```
+
+Real example output (scan with one integration and one skip):
+
+```json
+{"schema_version": 1, "result": "done", "first_run": true, "folder": "/home/user/AppImages", "summary": {"total": 2, "integrated": 1, "skipped": 1, "failed": 0}, "integrated": [{"file_path": "/home/user/AppImages/nvim.appimage", "name": "Neovim", "desktop_file_path": "/home/user/.local/share/applications/neovim.desktop"}], "already_integrated": [{"file_path": "/home/user/AppImages/fakeapp.appimage", "name": "Fake App"}], "failed": []}
+```
+
+Sentinel-present no-op:
+
+```json
+{"schema_version": 1, "result": "skipped", "first_run": false, "folder": "/home/user/AppImages", "summary": {"total": 0, "integrated": 0, "skipped": 0, "failed": 0}, "integrated": [], "already_integrated": [], "failed": []}
+```
+
 ### Error documents (any command with `--json`, exit code != 0)
 
 ```json
@@ -1185,6 +1250,7 @@ meaning, so readers that ignore unknown keys are unaffected
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json` | The first-run sentinel, JSON `{"v": <version>, "at": <epoch>}`, stamped **after** a completed `--first-run-integrate` sweep — even when individual files failed — so a permanently broken image cannot make the plugin re-scan on every startup. Deleting the sentinel re-runs the sweep (already-integrated files are skipped, so it is idempotent); a missing/corrupt sentinel reads as absent |
 
 ### XDG override behaviour (required for tests/sandboxes)
 

@@ -407,6 +407,146 @@ class BeforeReplaceOrderingTests(InstallPlanTestCase):
         self.assertFalse(os.path.exists(Config.path()))
 
 
+class InPlaceInstallTests(InstallPlanTestCase):
+    """In-place integration (the first-run scan): the file keeps its own
+    path and bytes. Only the .desktop entry, the icon and the apps.ini
+    record are written."""
+
+    def test_plan_keeps_the_source_and_forbids_removal(self):
+        el = self.element()
+
+        plan = self.provider.plan_install(el, in_place=True)
+
+        self.assert_nothing_written()
+        self.assertEqual(plan.dest_appimage_file, self.source)
+        self.assertEqual(plan.source_appimage, self.source)
+        self.assertFalse(plan.remove_original)
+        self.assertEqual(plan.desktop_id, 'demo_app')
+        self.assertEqual(plan.dest_desktop_file_path,
+                         os.path.join(self.applications_dir,
+                                      'demo_app.desktop'))
+        self.assertEqual(plan.dest_icon_file,
+                         os.path.join(self.managed_dir, '.icons',
+                                      'demo_app.png'))
+        self.assertEqual(plan.app_config['appimage_path'], self.source)
+
+    def test_plan_suffixes_the_desktop_id_against_existing_stems(self):
+        # another app already claimed the embedded-name stem
+        os.makedirs(self.applications_dir, exist_ok=True)
+        with open(os.path.join(self.applications_dir, 'demo_app.desktop'),
+                  'w') as f:
+            f.write('[Desktop Entry]\nName=Other\n')
+
+        el = self.element()
+        plan = self.provider.plan_install(el, in_place=True)
+
+        self.assertEqual(plan.desktop_id, 'demo_app_2')
+        self.assertEqual(plan.dest_desktop_file_path,
+                         os.path.join(self.applications_dir,
+                                      'demo_app_2.desktop'))
+        self.assertEqual(plan.dest_icon_file,
+                         os.path.join(self.managed_dir, '.icons',
+                                      'demo_app_2.png'))
+
+    def test_plan_suffixes_the_desktop_id_against_existing_icon_stems(self):
+        # an .icons file with no .desktop claims the stem too
+        os.makedirs(os.path.join(self.managed_dir, '.icons'), exist_ok=True)
+        Path(os.path.join(self.managed_dir, '.icons',
+                          'demo_app.svg')).write_bytes(b'<svg/>')
+
+        el = self.element()
+        plan = self.provider.plan_install(el, in_place=True)
+
+        self.assertEqual(plan.desktop_id, 'demo_app_2')
+
+    def test_reserved_ids_are_added_to_the_set_and_never_reused(self):
+        reserved = {'demo_app'}
+
+        el = self.element()
+        plan = self.provider.plan_install(el, in_place=True, reserved=reserved)
+
+        self.assertEqual(plan.desktop_id, 'demo_app_2')
+        self.assertIn('demo_app_2', reserved)
+
+    def test_collision_suffix_walks_past_every_taken_candidate(self):
+        os.makedirs(self.applications_dir, exist_ok=True)
+        for stem in ('demo_app', 'demo_app_2', 'demo_app_3'):
+            Path(os.path.join(self.applications_dir,
+                              stem + '.desktop')).write_text('[Desktop Entry]\n')
+
+        el = self.element()
+        plan = self.provider.plan_install(el, in_place=True)
+
+        self.assertEqual(plan.desktop_id, 'demo_app_4')
+
+    def test_commit_writes_only_the_three_artifacts_and_keeps_the_file(self):
+        el = self.element()
+        source_before = Path(self.source).read_bytes()
+
+        self.provider.install_file(el, in_place=True)
+
+        # the file kept its own path and bytes; never moved, replaced or
+        # deleted
+        self.assertTrue(os.path.isfile(self.source))
+        with open(self.source, 'rb') as f:
+            self.assertEqual(f.read(), source_before)
+
+        icon = os.path.join(self.managed_dir, '.icons', 'demo_app.png')
+        desktop = os.path.join(self.applications_dir, 'demo_app.desktop')
+        self.assertTrue(os.path.isfile(icon))
+        self.assertTrue(os.path.isfile(desktop))
+        with open(icon, 'rb') as f:
+            self.assertEqual(f.read(), PNG)
+        with open(desktop) as f:
+            content = f.read()
+        self.assertIn('Name=Demo App (1.2.3)\n', content)
+        # the desktop entry points at the file where it still lives
+        self.assertIn(f'TryExec={self.source}', content)
+        self.assertIn(f'--exec-with-scale {self.source}', content)
+
+        config = Config.get_app_config(el)
+        self.assertEqual(config['appimage_path'], self.source)
+        self.assertEqual(config['desktop_file_path'], desktop)
+        self.assertEqual(config['icon_path'], icon)
+
+    def test_commit_leaves_no_binary_copy_and_no_source_left_behind(self):
+        # the source sits inside the managed folder, like the real
+        # first-run scan — the file must survive the install untouched
+        os.makedirs(self.managed_dir, exist_ok=True)
+        source_in_managed = os.path.join(self.managed_dir, 'demo.appimage')
+        os.rename(self.source, source_in_managed)
+        self.source = source_in_managed
+
+        el = self.element()
+        source_before = Path(self.source).read_bytes()
+        self.provider.install_file(el, in_place=True)
+
+        # the file kept its own name: only .icons appears alongside it,
+        # never a second copy next to the source
+        self.assertEqual(sorted(os.listdir(self.managed_dir)),
+                         ['.icons', 'demo.appimage'])
+        with open(self.source, 'rb') as f:
+            self.assertEqual(f.read(), source_before)
+        self.assertTrue(os.path.isfile(self.source))
+        self.assertEqual(Config.get_app_config(el)['appimage_path'],
+                         self.source)
+
+    def test_in_place_install_refuses_the_same_refusals_as_a_copy(self):
+        el = self.element(desktop_entry=False, desktop_file=False)
+        with self.assertRaises(InternalError):
+            self.provider.install_file(el, in_place=True)
+
+        self.assert_nothing_written()
+        # the source itself is untouched by a refusal
+        self.assertTrue(os.path.isfile(self.source))
+        el = self.element()
+        el.extracted.appimage_file = os.path.join(self.work, 'gone.appimage')
+        with self.assertRaises(InternalError):
+            self.provider.install_file(el, in_place=True)
+
+        self.assert_nothing_written()
+
+
 class RecordedAppNameTests(unittest.TestCase):
     """apps.ini must never record the download's basename.
 

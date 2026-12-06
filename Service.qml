@@ -44,6 +44,9 @@ Item {
   // Floor for any scheduled delay: 0 minutes means "check soon", not "spawn
   // python during shell startup".
   readonly property int minScheduleMs: 60000
+  // The first-run scan integrates every AppImage in the managed folder
+  // one at a time; it is one attempt per login, not a retry loop.
+  readonly property int firstRunTimeoutMs: 600000
 
   // In-flight Backend.run contexts (null while idle), fed back by the Process
   // and Timer handlers below. One pair each so concurrent backend calls can
@@ -51,6 +54,7 @@ Item {
   property var fetchCtx: null
   property var settingsCtx: null
   property var listCtx: null
+  property var firstRunCtx: null
 
   // False until the first --settings answer lands; guards the revision
   // subscription so the startup write doesn't double-schedule.
@@ -172,6 +176,33 @@ Item {
     fetchCtx = ctx && ctx.active ? ctx : null
   }
 
+  // One --list-installed refresh through the shared listProc pair; the
+  // runtime verdict (fuse2 probe) rides every listing. Used after a
+  // first-run integration and by the badge heal. The freshly integrated
+  // ids must appear in the bar without waiting for the next sweep.
+  function refreshItems(onComplete) {
+    if (listCtx) return null
+    var ctx = Backend.run(listProc, listTimer, backendCommand,
+      ["--list-installed", "--json"], {}, function(result) {
+        listCtx = null
+        if (result.ok) {
+          var parsed = Model.parseListJson(result.stdout)
+          if (parsed.ok) {
+            // The runtime verdict (fuse2 probe) rides every listing.
+            Model.setItems(parsed.items, parsed.runtime)
+            if (typeof onComplete === "function") onComplete()
+            return
+          }
+          console.warn("appimage service: list unparsable:", parsed.error)
+        } else {
+          console.warn("appimage service: list failed:",
+            result.error, Backend.elide(result.stderr || result.stdout))
+        }
+      })
+    listCtx = ctx && ctx.active ? ctx : null
+    return ctx
+  }
+
   // Badge self-heal: applyUpdates only merges into ids the store already
   // holds from the startup sync, so an app integrated after the shell started
   // stayed badge-blind until someone opened the panel. One --list-installed
@@ -183,24 +214,36 @@ Item {
     }
     if (!unknown) return
     if (listCtx) return                     // a heal is in flight; the next sweep retries
-    var ctx = Backend.run(listProc, listTimer, backendCommand,
-      ["--list-installed", "--json"], {}, function(result) {
-        listCtx = null
+    refreshItems(function() {
+      Model.applyUpdates(updates)
+    })
+  }
+
+  // First-run auto-integration. The one-shot scan runs once per login,
+  // guarded server-side by the first-run-integrated.json marker; it
+  // integrates every AppImage in the managed folder, in place. A scan
+  // that landed at least one app refreshes the bar so the freshly
+  // integrated ids appear immediately, and announces once; anything else
+  // stays quiet. Never blocks startup, never reports errors per-file.
+  function runFirstRunIntegrate() {
+    var ctx = Backend.run(firstRunProc, firstRunTimer, backendCommand,
+      ["--first-run-integrate", "--json"], { timeoutMs: firstRunTimeoutMs },
+      function(result) {
+        firstRunCtx = null
         if (result.ok) {
-          var parsed = Model.parseListJson(result.stdout)
-          if (parsed.ok) {
-            // The runtime verdict (fuse2 probe) rides every listing.
-            Model.setItems(parsed.items, parsed.runtime)
-            Model.applyUpdates(updates)
-          } else {
-            console.warn("appimage service: badge heal list unparsable:", parsed.error)
+          var parsed = Model.parseFirstRunJson(result.stdout)
+          if (parsed.ok && parsed.firstRun === true
+              && parsed.summary && parsed.summary.integrated > 0) {
+            refreshItems()
+            notifyDesktop("AppImage Bar Widget",
+              "Integrated " + parsed.summary.integrated + " app(s) from " + parsed.folder)
           }
         } else {
-          console.warn("appimage service: badge heal list failed:",
+          console.warn("appimage service: first-run integrate failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
         }
       })
-    listCtx = ctx && ctx.active ? ctx : null
+    firstRunCtx = ctx && ctx.active ? ctx : null
   }
 
   // ---- background job adoption ---------------------------------------------
@@ -336,6 +379,7 @@ Item {
     syncFromModel()
     unsubscribe = Model.subscribe(syncFromModel)
     loadSettings()
+    runFirstRunIntegrate()
   }
 
   Component.onDestruction: {
@@ -421,6 +465,34 @@ Item {
     id: listTimer
     repeat: false
     onTriggered: Backend.handleTimeout(root.listCtx)
+  }
+
+  // One-shot pair for the first-run scan. Slower than a listing, bounded
+  // by the same producer bound as every other call.
+  Process {
+    id: firstRunProc
+    command: []
+    stdout: StdioCollector {
+      id: firstRunStdout
+      waitForEnd: true
+      // streamed producer-side bound (see Backend.feedStream)
+      onRead: function(data) { Backend.feedStream(root.firstRunCtx, "stdout", data) }
+    }
+    stderr: StdioCollector {
+      id: firstRunStderr
+      waitForEnd: true
+      onRead: function(data) { Backend.feedStream(root.firstRunCtx, "stderr", data) }
+    }
+    onStarted: Backend.markStarted(root.firstRunCtx)
+    onExited: function(exitCode) {
+      Backend.handleExit(root.firstRunCtx, exitCode, firstRunStdout.text, firstRunStderr.text)
+    }
+  }
+
+  Timer {
+    id: firstRunTimer
+    repeat: false
+    onTriggered: Backend.handleTimeout(root.firstRunCtx)
   }
 
   // Single-slot reader for job documents. Adoption reads them synchronously

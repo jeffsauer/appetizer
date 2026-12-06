@@ -17,7 +17,62 @@ from .ini_config import Config
 from .install_writes import _resolve_install_names
 from .provider_types import (AppImageListElement, AppImageUpdateLogic,
                              InstallPlan, InstalledStatus, InternalError)
-from .utils import atomic_write, extract_terminal_arguments, run_command
+from .utils import atomic_write, extract_terminal_arguments, remove_special_chars, run_command
+
+
+def _existing_registration_stems(applications_dir: str,
+                                icons_dir: str) -> set:
+    """The stems of .desktop entries and .icons already registered — the
+    collision set for an in-place desktop id.
+
+    A fresh in-place integration writes its own .desktop and icons, so a
+    stem already claimed by another app must never be reused: that would
+    overwrite another app's entry and icon. Read-only."""
+    stems = set()
+    try:
+        for name in os.listdir(applications_dir):
+            if name.endswith('.desktop'):
+                stems.add(name[:-len('.desktop')])
+    except OSError:
+        pass
+    try:
+        for name in os.listdir(icons_dir):
+            stem, ext = os.path.splitext(name)
+            if ext.lower() in ('.png', '.svg', '.xpm'):
+                stems.add(stem)
+    except OSError:
+        pass
+    return stems
+
+
+def _resolve_in_place_desktop_id(source_appimage: str, desktop_name,
+                                 taken: set) -> str:
+    """The desktop id for an in-place integration, chosen so no existing
+    registration is ever overwritten.
+
+    The embedded Name is attacker-controlled: it goes through the same
+    sanitizer the normal naming rule uses, before the collision loop, so
+    a colliding package cannot write outside the managed directories. The
+    fallback is the source basename's own stem, then a plain 'appimage'.
+    On a collision the id gets a plain `_2`, `_3`, ... suffix in order —
+    the source file's name is never mutated in in-place mode, so there is
+    no version-shaped candidate (as the copy naming rule does)."""
+    def _sanitize(name):
+        return remove_special_chars(
+            (name or '').strip().lower().replace(' ', '_')).lower()
+
+    base = _sanitize(desktop_name)
+    if not base:
+        base = _sanitize(os.path.splitext(os.path.basename(source_appimage))[0])
+    if not base:
+        base = 'appimage'
+
+    candidate = base
+    suffix = 2
+    while candidate in taken:
+        candidate = f'{base}_{suffix}'
+        suffix += 1
+    return candidate
 
 
 def _recorded_app_name(entry, version, dest_appimage_file: str) -> str:
@@ -63,13 +118,24 @@ class InstallMixin:
                 'desktop_prefix': desktop_prefix,
                 'path': os.path.join(folder, filename)}
 
-    def plan_install(self, el: AppImageListElement) -> InstallPlan:
+    def plan_install(self, el: AppImageListElement,
+                     in_place=False, reserved=None) -> InstallPlan:
         """Read and validate everything an install is about to write.
 
         Extraction into a temporary folder is a READ (the extractor never
         executes the image), so nothing here touches the managed folder,
         `.icons`, the applications directory or apps.ini. Every refusal is
         an InternalError raised BEFORE the first write.
+
+        `in_place` integrates a file that is already inside the managed
+        folder (the first-run scan): the file keeps its own path and bytes
+        (no copy, no move, no rename), so only its .desktop entry, icon
+        and apps.ini record are written. Desktop-id collisions are handled
+        with a `_N` suffix on the embedded Name, never by renaming the
+        source. `reserved` is an optional caller-owned set of in-batch
+        desktop ids: a chosen id is added to it here, so a later file in
+        the same batch cannot re-use it, even when this file's commit
+        later fails.
 
         The returned record is complete: destination names, the exact
         desktop-entry bytes, the sanitised icon bytes, the apps.ini keys,
@@ -104,7 +170,21 @@ class InstallMixin:
             self._get_appimages_default_destination_path()
 
         # how the appimage will be called
-        if el.update_logic == AppImageUpdateLogic.REPLACE \
+        if in_place:
+            # The file stays where it is: the destination is the source,
+            # and only the desktop id gets collision handling.
+            taken = _existing_registration_stems(
+                self.user_desktop_files_path,
+                os.path.join(appimages_destination_path, '.icons'))
+            if reserved:
+                taken |= reserved
+            prefixed_filename = _resolve_in_place_desktop_id(
+                source_appimage, extracted_appimage.desktop_entry.getName(),
+                taken)
+            if reserved is not None:
+                reserved.add(prefixed_filename)
+            dest_appimage_file = source_appimage
+        elif el.update_logic == AppImageUpdateLogic.REPLACE \
                 and el.updating_from is not None:
             if not el.updating_from.file_path \
                     or not el.updating_from.desktop_file_path:
@@ -114,6 +194,8 @@ class InstallMixin:
             desktop_file_path = os.path.basename(
                 el.updating_from.desktop_file_path)
             prefixed_filename = os.path.splitext(desktop_file_path)[0]
+            dest_appimage_file = os.path.join(appimages_destination_path,
+                                              appimage_filename)
         else:
             # The naming rule is plan_destination's, so the preview cannot
             # disagree with the install.
@@ -122,9 +204,8 @@ class InstallMixin:
                 extracted_appimage.desktop_entry.getName(), version)
             appimage_filename = planned_names['filename']
             prefixed_filename = planned_names['desktop_prefix']
-
-        dest_appimage_file = os.path.join(appimages_destination_path,
-                                          appimage_filename)
+            dest_appimage_file = os.path.join(appimages_destination_path,
+                                              appimage_filename)
 
         # The icon bytes are read NOW, so what commit writes is exactly
         # what this plan validated (the extractor already sanitised them).
@@ -256,7 +337,8 @@ class InstallMixin:
         app_config['launch_backend_dir'] = launch_backend_dir
 
         remove_original = (
-            settings.load_settings()['move_appimage_on_integration']
+            not in_place
+            and settings.load_settings()['move_appimage_on_integration']
             and os.path.dirname(source_appimage)
             != appimages_destination_path)
 
@@ -288,9 +370,15 @@ class InstallMixin:
             plan.dest_appimage_file)
         os.makedirs(appimages_destination_path, exist_ok=True)
 
-        _atomic_install(plan.source_appimage, plan.dest_appimage_file,
-                        0o755, before_replace=before_replace)
-        logging.debug('file copied to %s', appimages_destination_path)
+        if plan.source_appimage != plan.dest_appimage_file:
+            _atomic_install(plan.source_appimage, plan.dest_appimage_file,
+                            0o755, before_replace=before_replace)
+            logging.debug('file copied to %s', appimages_destination_path)
+        else:
+            # In-place install: the file stays exactly where it is, so the
+            # byte copy and the before_replace grant seam are both moot.
+            logging.debug('in-place install: keeping %s',
+                          plan.dest_appimage_file)
 
         el.file_path = plan.dest_appimage_file
         el.exec_arguments = plan.exec_arguments
@@ -350,7 +438,8 @@ class InstallMixin:
 
         el.updating_from = None
 
-    def install_file(self, el: AppImageListElement, before_replace=None):
+    def install_file(self, el: AppImageListElement, before_replace=None,
+                     in_place=False, reserved=None):
         """Ported from AppImageProvider.install_file (naming, conflict
         resolution and desktop entry rewriting follow upstream).
 
@@ -359,10 +448,17 @@ class InstallMixin:
 
         `before_replace` is forwarded to the AppImage's own _atomic_install
         only, never the icon write: it is the last moment before the new
-        file becomes visible at its final name."""
+        file becomes visible at its final name. It never fires in
+        `in_place` mode, where no file is replaced.
+
+        `in_place` (the first-run scan) integrates a file that is already
+        inside the managed folder: it keeps its own path and bytes and
+        only its .desktop entry, icon and apps.ini record are written.
+        `reserved`, when given, is the caller's in-batch desktop-id set
+        (see plan_install)."""
         logging.info('Installing appimage: %s', el.file_path)
         el.installed_status = InstalledStatus.INSTALLING
-        plan = self.plan_install(el)
+        plan = self.plan_install(el, in_place=in_place, reserved=reserved)
         self.commit_install(el, plan, before_replace=before_replace)
 
     def update_desktop_file(self, el: AppImageListElement):

@@ -162,7 +162,25 @@ python3 backend/main.py --list-update-managers --json
 python3 backend/main.py --fetch-updates --json
 python3 backend/main.py --settings --json
 python3 backend/main.py --set-setting update_check_interval_minutes=120 --json
+python3 backend/main.py --first-run-integrate --json
 ```
+
+### First run
+
+On the first run after the plugin is enabled, the service runs the
+one-shot `--first-run-integrate` sweep: every `*.appimage` file found
+directly in the managed folder (`appimages_default_folder`, default
+`~/AppImages`) is integrated **in place** — the file keeps its own path
+and bytes, only its `.desktop` entry, icon and `apps.ini` record are
+written, and the file is never copied, moved or renamed. Already-integrated
+files (backed by a `.desktop` entry) are skipped, and per-file failures
+are reported in the JSON document and never raised — a broken file cannot
+make the shell re-scan on every start. A sentinel
+(`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json`)
+marks a completed sweep; deleting it re-runs the sweep, which is
+idempotent because landed files are skipped. When the sweep lands at
+least one app, the bar refreshes and one desktop notification says how
+many landed; anything else stays quiet.
 
 With `--json`, stdout is exactly one JSON document (logging goes to
 stderr); `--json` requires `--yes` for integrate/remove/update.
@@ -347,6 +365,7 @@ BarWidget.qml     Bar entry: icon + count badge, summons the panel
 Panel.qml         Main panel (list, picker, update rows, settings card, states, Escape via PanelKeyCatcher)
 SafeTextField.qml Clipboard-safe text field (permanently readOnly + key-driven editing + bounded fail-closed wl-paste) — every text entry goes through it; mirrors qs.Ui.TextField's `foreground`/`accent` theming
 Service.qml       Background update checker (scheduled --fetch-updates sweeps)
+                   + one-shot first-run integration sweep
 ThemeIcon.qml     Theme-colored tabler icon (runtime currentColor tint)
 lib/Model.js      Shared state store (items cache, counts, busy flags, JSON mapping)
 lib/Backend.js    Process wrapper for the backend CLI (watchdog, tolerant JSON parse)

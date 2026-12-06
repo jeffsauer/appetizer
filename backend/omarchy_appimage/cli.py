@@ -65,6 +65,8 @@ from .commands.settings import (FALSE_WORDS, TRUE_WORDS, _parse_bool_word,
                                 cmd_get_update_source, cmd_list_update_managers,
                                 cmd_pick_file, cmd_set_setting,
                                 cmd_set_update_source, cmd_settings)
+from .commands.first_run import (cmd_first_run_integrate,
+                                 first_run_sentinel_path)
 # shared singletons the tests reach through this facade
 from . import janitor
 from .provider import InternalError
@@ -137,6 +139,13 @@ Commands:
   --settings               Show the current settings
   --set-setting <k>=<v>    Change one setting (e.g.
                            --set-setting update_check_enabled=false)
+  --first-run-integrate    Integrate every AppImage found in the managed
+                           folder, in place, on the first run only. Stamped
+                           into the state dir as first-run-integrated.json;
+                           re-runs are no-ops (delete the stamp to re-scan).
+                           Already integrated files are skipped; per-file
+                           failures are reported in the JSON document,
+                           never raised
 
 Options:
   --json                   Machine-readable JSON on stdout (requires --yes
@@ -179,6 +188,7 @@ COMMANDS = {
     'exec-with-scale': cmd_exec_with_scale,
     'settings': cmd_settings,
     'set-setting': cmd_set_setting,
+    'first-run-integrate': cmd_first_run_integrate,
 }
 
 
