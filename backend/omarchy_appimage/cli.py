@@ -141,11 +141,14 @@ Commands:
                            --set-setting update_check_enabled=false)
   --first-run-integrate    Integrate every AppImage found in the managed
                            folder, in place, on the first run only. Stamped
-                           into the state dir as first-run-integrated.json;
-                           re-runs are no-ops (delete the stamp to re-scan).
-                           Already integrated files are skipped; per-file
-                           failures are reported in the JSON document,
-                           never raised
+                           into the state dir as first-run-integrated.json
+                           when the scan finds files; a scan that finds none
+                           leaves no stamp, so a later start re-runs and
+                           integrates anything dropped in since. Re-runs
+                           after a stamp are no-ops (delete the stamp to
+                           re-scan). Already integrated files are skipped;
+                           per-file failures are reported in the JSON
+                           document, never raised
 
 Options:
   --json                   Machine-readable JSON on stdout (requires --yes

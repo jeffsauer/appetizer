@@ -223,8 +223,10 @@ Item {
   // guarded server-side by the first-run-integrated.json marker; it
   // integrates every AppImage in the managed folder, in place. A scan
   // that landed at least one app refreshes the bar so the freshly
-  // integrated ids appear immediately, and announces once; anything else
-  // stays quiet. Never blocks startup, never reports errors per-file.
+  // integrated ids appear immediately and announces once; a sweep that
+  // failed on any file announces the failure the same way and reports
+  // every per-file error to the journal — the backend would otherwise
+  // swallow them silently. Never blocks startup.
   function runFirstRunIntegrate() {
     var ctx = Backend.run(firstRunProc, firstRunTimer, backendCommand,
       ["--first-run-integrate", "--json"], { timeoutMs: firstRunTimeoutMs },
@@ -232,11 +234,27 @@ Item {
         firstRunCtx = null
         if (result.ok) {
           var parsed = Model.parseFirstRunJson(result.stdout)
-          if (parsed.ok && parsed.firstRun === true
-              && parsed.summary && parsed.summary.integrated > 0) {
-            refreshItems()
-            notifyDesktop("AppImage Bar Widget",
-              "Integrated " + parsed.summary.integrated + " app(s) from " + parsed.folder)
+          if (parsed.ok && parsed.firstRun === true && parsed.summary) {
+            var integratedCount = parsed.summary.integrated
+            var failedCount = parsed.summary.failed
+            var total = parsed.summary.total
+            if (failedCount > 0) {
+              for (var i = 0; i < parsed.failed.length; i++) {
+                console.warn("appimage service: first-run failure:",
+                  parsed.failed[i].filePath, "—", parsed.failed[i].error)
+              }
+            }
+            if (integratedCount > 0) {
+              refreshItems()
+              var body = "Integrated " + integratedCount + " app(s) from " + parsed.folder
+              if (failedCount > 0)
+                body += " — " + failedCount + " failed (see shell journal)"
+              notifyDesktop("AppImage Bar Widget", body)
+            } else if (failedCount > 0) {
+              notifyDesktop("AppImage Bar Widget",
+                failedCount + " of " + total + " app(s) in " + parsed.folder
+                + " could not be integrated (see shell journal)")
+            }
           }
         } else {
           console.warn("appimage service: first-run integrate failed:",
@@ -378,12 +396,17 @@ Item {
   Component.onCompleted: {
     syncFromModel()
     unsubscribe = Model.subscribe(syncFromModel)
-    loadSettings()
-    runFirstRunIntegrate()
+    // The shell assigns this component's manifest only AFTER createObject
+    // returns, so reading it here would see null and backendCommand would
+    // fall back to the canonical install path — wrong for a plugin
+    // installed elsewhere. Defer the backend-dependent start one event
+    // loop tick: the manifest is in place by the time the timer fires.
+    startupTimer.restart()
   }
 
   Component.onDestruction: {
     if (unsubscribe) unsubscribe()
+    startupTimer.stop()
     checkTimer.stop()
     notifyTimer.stop()
   }
@@ -532,6 +555,17 @@ Item {
     id: notifyTimer
     repeat: false
     onTriggered: Backend.handleTimeout(root.notifyCtx)
+  }
+
+  // Startup deferred one event-loop tick (see Component.onCompleted).
+  Timer {
+    id: startupTimer
+    interval: 10
+    repeat: false
+    onTriggered: {
+      root.loadSettings()
+      root.runFirstRunIntegrate()
+    }
   }
 
   Timer {

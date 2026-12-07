@@ -177,10 +177,14 @@ files (backed by a `.desktop` entry) are skipped, and per-file failures
 are reported in the JSON document and never raised — a broken file cannot
 make the shell re-scan on every start. A sentinel
 (`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json`)
-marks a completed sweep; deleting it re-runs the sweep, which is
-idempotent because landed files are skipped. When the sweep lands at
-least one app, the bar refreshes and one desktop notification says how
-many landed; anything else stays quiet.
+marks a completed sweep over a non-empty folder; a scan that found no
+files (a missing or empty folder) stamps no sentinel, so the next start
+re-runs the sweep and integrates anything dropped in since. Deleting the
+sentinel re-runs the sweep, which is idempotent because landed files are
+skipped. When the sweep lands at least one app, the bar refreshes and one
+desktop notification says how many landed; when any file fails, the
+failures are logged to the shell journal and the notification says how
+many failed.
 
 With `--json`, stdout is exactly one JSON document (logging goes to
 stderr); `--json` requires `--yes` for integrate/remove/update.

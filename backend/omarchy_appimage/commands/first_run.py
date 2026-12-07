@@ -11,9 +11,13 @@
 # matter how many images are in the folder.
 #
 # The sentinel (state dir, first-run-integrated.json) is written once the
-# scan completes, even when individual files failed, so a permanently
-# broken image does not make the plugin re-scan on every startup. Deleting
-# it is the explicit way to re-run the sweep.
+# scan completes over a non-empty folder — even when individual files
+# failed — so a permanently broken image does not make the plugin re-scan
+# on every startup. A scan that found no files (a missing or empty
+# folder) stamps no sentinel: the next start re-runs the sweep, which is
+# cheap and lets files dropped into the folder later integrate. The
+# sentinel is never written before the scan completes. Deleting it is
+# the explicit way to re-run the sweep.
 
 import json
 import logging
@@ -190,7 +194,13 @@ def cmd_first_run_integrate(args: list) -> int:
                             path, e)
             failed.append({'file_path': path, 'error': str(e)})
 
-    _write_sentinel()
+    # Only a non-empty scan stamps the sentinel: a scan that found no
+    # files (missing or empty folder) leaves no trace, so the next start
+    # re-runs the sweep and integrates anything the user has dropped in
+    # since. Per-file failures still land the sentinel — the failures are
+    # reported in the document (and surfaced by the service), not re-tried.
+    if candidates:
+        _write_sentinel()
 
     doc = {
         'schema_version': constants.JSON_SCHEMA_VERSION,

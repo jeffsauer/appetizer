@@ -147,14 +147,58 @@ class FirstRunCliTests(FakeXDGTestCase):
                          b'not an appimage at all')
         self.assertTrue(os.path.isfile(self.sentinel_path()))
 
-    def test_missing_folder_is_a_clean_empty_scan(self):
+    def test_missing_folder_is_a_clean_empty_scan_that_re_runs_next_start(self):
         doc = self.read_doc(self.run_scan())
 
         self.assertEqual(doc['result'], 'done')
         self.assertTrue(doc['first_run'])
         self.assertEqual(doc['summary']['total'], 0)
         self.assertEqual(doc['summary']['integrated'], 0)
+        # no sentinel: the next start must be able to integrate late files
+        self.assertFalse(os.path.isfile(self.sentinel_path()))
+
+        # and a second run is a first run again, not a "skipped"
+        doc2 = self.read_doc(self.run_scan())
+        self.assertEqual(doc2['result'], 'done')
+        self.assertTrue(doc2['first_run'])
+        self.assertEqual(doc2['summary']['total'], 0)
+
+    def test_empty_folder_is_a_clean_empty_scan_that_re_runs_next_start(self):
+        os.makedirs(self.managed_dir, exist_ok=True)
+
+        doc = self.read_doc(self.run_scan())
+
+        self.assertEqual(doc['result'], 'done')
+        self.assertEqual(doc['summary']['total'], 0)
+        self.assertFalse(os.path.isfile(self.sentinel_path()))
+
+    def test_all_broken_scan_still_stamps_the_sentinel(self):
+        os.makedirs(self.managed_dir, exist_ok=True)
+        broken = os.path.join(self.managed_dir, 'broken.appimage')
+        Path(broken).write_bytes(b'not an appimage at all')
+
+        doc = self.read_doc(self.run_scan())
+
+        self.assertEqual(doc['result'], 'done')
+        self.assertEqual(doc['summary']['total'], 1)
+        self.assertEqual(doc['summary']['integrated'], 0)
+        self.assertEqual(doc['summary']['failed'], 1)
         self.assertTrue(os.path.isfile(self.sentinel_path()))
+
+    def test_file_appearing_after_an_empty_scan_gets_integrated(self):
+        os.makedirs(self.managed_dir, exist_ok=True)
+
+        doc1 = self.read_doc(self.run_scan())
+        self.assertEqual(doc1['summary']['total'], 0)
+        self.assertFalse(os.path.isfile(self.sentinel_path()))
+
+        source = self.put_fixture()
+        doc2 = self.read_doc(self.run_scan())
+
+        self.assertEqual(doc2['result'], 'done')
+        self.assertTrue(doc2['first_run'])
+        self.assertEqual(doc2['summary']['integrated'], 1)
+        self.assertEqual(doc2['integrated'][0]['file_path'], source)
 
 
 if __name__ == '__main__':

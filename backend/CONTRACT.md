@@ -951,19 +951,23 @@ renamed). Already-integrated files (backed by a `.desktop` entry whose
 document and never raised — a broken file does not abort the sweep.
 
 - **One shot per machine.** A sentinel (`first-run-integrated.json`, see
-  *Filesystem layout*) is written when the scan completes — even when
-  individual files failed — so a permanently broken image cannot make the
-  shell re-scan on every start. A run with the sentinel present is a no-op:
+  *Filesystem layout*) is written when the scan completes over a
+  non-empty folder — even when individual files failed — so a
+  permanently broken image cannot make the plugin re-scan on every
+  start. A scan that found no files stamps no sentinel: the next start
+  re-runs the sweep, which is cheap and lets files dropped into the folder
+  later integrate. A run with the sentinel present is a no-op:
   `result: "skipped"`, `first_run: false`, zero summary counts. Deleting
   the sentinel is the explicit way to re-run the sweep (it is idempotent:
   landed files are skipped).
 - **`--json` is the only accepted option** (the shell spawns this in
   `--json` mode); any other `--`-prefixed argument is a usage error
   (exit 2).
-- **Missing folder is a clean empty scan** — nothing is integrated, the
-  sentinel is written, `summary.total` is 0. A folder that exists but
-  cannot be read is a typed operation error (exit 1) — that is not an
-  empty result.
+- **Missing folder is a clean empty scan** — nothing is integrated,
+  no sentinel is stamped, `summary.total` is 0. A folder that exists but
+  is empty is the same clean empty scan. A folder that exists but cannot
+  be read is a typed operation error (exit 1) — that is not an empty
+  result.
 - **Collision-free in-place ids.** Each file's desktop id is derived from
   its embedded Name through the same sanitizer the normal naming rule
   uses (with the source basename's stem as fallback), never from a copy
@@ -1250,7 +1254,7 @@ meaning, so readers that ignore unknown keys are unaffected
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
-| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json` | The first-run sentinel, JSON `{"v": <version>, "at": <epoch>}`, stamped **after** a completed `--first-run-integrate` sweep — even when individual files failed — so a permanently broken image cannot make the plugin re-scan on every startup. Deleting the sentinel re-runs the sweep (already-integrated files are skipped, so it is idempotent); a missing/corrupt sentinel reads as absent |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json` | The first-run sentinel, JSON `{"v": <version>, "at": <epoch>}`, stamped **after** a completed `--first-run-integrate` sweep over a non-empty folder — even when individual files failed — so a permanently broken image cannot make the plugin re-scan on every startup. A scan that found no files stamps no sentinel (the next start re-runs the sweep, so late-arriving files integrate). Deleting the sentinel re-runs the sweep (already-integrated files are skipped, so it is idempotent); a missing/corrupt sentinel reads as absent |
 
 ### XDG override behaviour (required for tests/sandboxes)
 
