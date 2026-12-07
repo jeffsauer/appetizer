@@ -266,7 +266,7 @@ class FixtureCliTests(FakeXDGTestCase):
         self.assertTrue(os.path.isfile(desktop))
         with open(desktop) as f:
             content = f.read()
-        self.assertIn('Name=Neovim (v0.11.3)', content)
+        self.assertIn('Name=Neovim\n', content)
         self.assertIn(f'TryExec={appimage}', content)
         # the scale-aware entry point (ticket #34): the launch command is
         # `<python> <backend>/main.py --exec-with-scale <image> %F`
@@ -283,6 +283,27 @@ class FixtureCliTests(FakeXDGTestCase):
         with open(icon, 'rb') as f:
             self.assertEqual(f.read(4), b'\x89PNG')
 
+    def test_integrate_with_version_in_menu_writes_the_suffix(self):
+        # the desktop-menu version suffix is opt-in: enabled, the menu
+        # entry's Name carries the release and the listing agrees
+        config_dir = os.path.join(self.config_home,
+                                  'io.github.jeffsauer.appimage-bar-widget')
+        os.makedirs(config_dir, exist_ok=True)
+        with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
+            json.dump({'include_version_in_menu': True}, f)
+
+        src = self._fresh_fixture()
+        result = self.run_cli('--integrate', src, '--yes', '--json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        desktop = os.path.join(self.applications_dir, 'neovim.desktop')
+        with open(desktop) as f:
+            content = f.read()
+        self.assertIn('Name=Neovim (v0.11.3)', content)
+
+        payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
+        self.assertEqual(payload['installed'][0]['name'], 'Neovim (v0.11.3)')
+
     def test_list_after_integrate(self):
         self._fresh_fixture()
         self.run_cli('--integrate',
@@ -291,7 +312,7 @@ class FixtureCliTests(FakeXDGTestCase):
         payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
         self.assertEqual(len(payload['installed']), 1)
         app = payload['installed'][0]
-        self.assertEqual(app['name'], 'Neovim (v0.11.3)')
+        self.assertEqual(app['name'], 'Neovim')
         self.assertEqual(app['desktop_id'], 'neovim.desktop')
         self.assertEqual(app['current_version'], 'v0.11.3')
 
@@ -299,7 +320,7 @@ class FixtureCliTests(FakeXDGTestCase):
         self._fresh_fixture()
         self.run_cli('--integrate',
                      os.path.join(self.downloads, 'nvim.appimage'), '--yes')
-        result = self.run_cli('--remove', 'Neovim (v0.11.3)', '--yes',
+        result = self.run_cli('--remove', 'Neovim', '--yes',
                               '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)

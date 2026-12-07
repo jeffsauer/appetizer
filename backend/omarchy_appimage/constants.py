@@ -14,11 +14,10 @@ APP_NAME = 'AppImage Bar Widget'
 # beside regular applications.
 DEFAULT_APPIMAGES_FOLDER = '~/Applications'
 
-# Mirror of GearLever's `manage-files-outside-default-folder` default.
-DEFAULT_MANAGE_OUTSIDE = True
-
-# Mirror of GearLever's `move-appimage-on-integration` default.
-DEFAULT_MOVE_ON_INTEGRATION = True
+# Desktop-menu display rule. Off by default: the launcher shows the app's
+# plain name — the version is printed by the panel row itself, and an
+# embedded X-AppImage-Version has no business in the menu's Name.
+DEFAULT_INCLUDE_VERSION_IN_MENU = False
 
 # Background update checks: enabled, first check 5 minutes after the
 # service starts, then every 25 hours.

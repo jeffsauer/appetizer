@@ -17,6 +17,7 @@ from helpers import FakeXDGTestCase, download_fixture
 STATE_REL = os.path.join('io.github.jeffsauer.appimage-bar-widget',
                          'first-run-integrated.json')
 
+from omarchy_appimage.desktop_entry import DesktopEntry
 from omarchy_appimage.provider import AppImageListElement, InstalledStatus
 from omarchy_appimage.ini_config import Config
 from omarchy_appimage import jobs
@@ -136,6 +137,64 @@ class VerifyMenuCliTests(FakeXDGTestCase):
         doc = json.loads(proc.stdout)
         self.assertEqual(doc['result'], 'clean')
         self.assertEqual(doc['checked'], 0)
+
+
+    def _outside_appimage(self, name='outside.appimage'):
+        path = os.path.join(self.home, 'Outside', name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not os.path.isfile(path):
+            Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        return path
+
+    def test_outside_folder_entry_is_reported_and_flagged(self):
+        # A live entry whose AppImage lives outside the managed folder: it
+        # is checked, reported as out-of-folder (never a duplicate), and
+        # flags the scan.
+        self._entry('fakeapp.desktop', 'Fake App')
+        outside = self._outside_appimage()
+        entry = self._entry('outside.desktop', 'Outside App', outside)
+        doc = self._scan()
+        self.assertEqual(doc['result'], 'duplicates')
+        self.assertEqual(doc['checked'], 2)
+        self.assertEqual(doc['duplicates'], [])
+        self.assertEqual(len(doc['outside_managed_folder']), 1)
+        report = doc['outside_managed_folder'][0]
+        self.assertEqual(report['path'], entry)
+        self.assertEqual(report['name'], 'Outside App')
+        self.assertEqual(report['execTarget'], os.path.normpath(outside))
+        self.assertEqual(report['kind'], 'user')
+
+    def test_clean_scan_reports_no_outside_entries(self):
+        self._entry('fakeapp.desktop', 'Fake App')
+        doc = self._scan()
+        self.assertEqual(doc['outside_managed_folder'], [])
+        self.assertEqual(doc['result'], 'clean')
+
+    def test_outside_folder_entry_in_a_group_is_reported_in_both(self):
+        # Same display name, one in-folder and one out-of-folder entry:
+        # the out-of-folder one appears in the group AND in the outside
+        # list (it is both a duplicate partner and out of the managed
+        # folder — the folder rule wins in --clean-menu).
+        self._entry('a.desktop', 'Same Name', self._appimage())
+        self._entry('b.desktop', 'Same Name', self._outside_appimage())
+        doc = self._scan()
+        self.assertEqual(doc['result'], 'duplicates')
+        self.assertEqual(len(doc['duplicates']), 1)
+        self.assertEqual(len(doc['outside_managed_folder']), 1)
+        self.assertEqual(doc['outside_managed_folder'][0]['name'], 'Same Name')
+
+    def test_unjudgeable_target_is_never_reported_as_outside(self):
+        # A relative target's containment cannot be proven: the entry is
+        # still checked but must never be reported as out-of-folder.
+        entry = os.path.join(self.applications_dir, 'relative.desktop')
+        Path(entry).write_text(
+            '[Desktop Entry]\nName=Relative App\nExec=env X relative/app.appimage\n'
+            'TryExec=relative/app.appimage\nType=Application\n')
+        doc = self._scan()
+        self.assertEqual(doc['checked'], 1)
+        self.assertEqual(doc['duplicates'], [])
+        self.assertEqual(doc['outside_managed_folder'], [])
+        self.assertEqual(doc['result'], 'clean')
 
 
 class RemoveDuplicateTests(FakeXDGTestCase):
@@ -588,3 +647,246 @@ X-AppImage-Version=1.0
         self.assertIn('duplicates', doc)
         self.assertEqual(doc['duplicates']['result'], 'clean')
         self.assertEqual(doc['duplicates']['checked'], 1)
+
+
+    def _outside_appimage(self, name='outside.appimage'):
+        path = os.path.join(self.home, 'Outside', name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not os.path.isfile(path):
+            Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        return path
+
+    def test_outside_folder_entry_is_removed_with_folder_reason(self):
+        # A live out-of-folder entry is removed anyway: the folder rule
+        # is the policy, regardless of the entry being healthy.
+        outside = self._outside_appimage()
+        entry = self._entry('outside.desktop', 'Outside App', outside)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 1)
+        self.assertEqual(doc['removed'][0]['path'], entry)
+        self.assertEqual(doc['removed'][0]['reason'],
+                         'outside-managed-folder')
+        self.assertFalse(os.path.exists(entry))
+        # the AppImage file is untouched — only the menu entry goes
+        self.assertTrue(os.path.isfile(outside))
+
+    def test_stale_outside_folder_entry_reports_folder_reason_not_stale(self):
+        # The folder rule wins over staleness.
+        outside = self._outside_appimage('gone.appimage')
+        os.remove(outside)
+        entry = self._entry('stale-outside.desktop', 'Stale Outside', outside)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 1)
+        self.assertEqual(doc['removed'][0]['path'], entry)
+        self.assertEqual(doc['removed'][0]['reason'],
+                         'outside-managed-folder')
+
+    def test_outside_group_member_is_removed_and_folder_keeper_survives(self):
+        # Same display name: one live in-folder plugin-owned entry (the
+        # keeper) and one live out-of-folder user entry (removed).
+        appimage, desktop, icon = self._recorded_entry()
+        outside = self._outside_appimage()
+        user_entry = self._entry('user-outside.desktop', 'Fake App', outside)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 1)
+        self.assertEqual(doc['removed'][0]['path'], user_entry)
+        self.assertEqual(doc['removed'][0]['reason'],
+                         'outside-managed-folder')
+        self.assertEqual(len(doc['kept']), 1)
+        self.assertEqual(doc['kept'][0]['path'], desktop)
+        self.assertFalse(os.path.exists(user_entry))
+        # the keeper, its icon, its record and the AppImage all survive
+        self.assertTrue(os.path.isfile(desktop))
+        self.assertTrue(os.path.isfile(icon))
+        self.assertTrue(os.path.isfile(appimage))
+        self.assertEqual(len(self._record_keys()), 1)
+
+    def test_out_of_folder_group_with_no_folder_keeper_is_removed_whole(self):
+        # Both entries are out of the managed folder living the same
+        # missing target: no in-folder keeper exists, so both go.
+        outside = self._outside_appimage('gone.appimage')
+        os.remove(outside)
+        self._entry('one-outside.desktop', 'Same Name', outside)
+        self._entry('two-outside.desktop', 'Same Name', outside)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 2)
+        self.assertEqual(doc['kept'], [])
+        for item in doc['removed']:
+            self.assertEqual(item['reason'], 'outside-managed-folder')
+        self.assertEqual(os.listdir(self.applications_dir), [])
+
+
+class RefreshMenuNamesTests(FakeXDGTestCase):
+    """End-to-end CLI tests for --refresh-menu-names: the toggle of
+    include_version_in_menu re-writes every installed entry's Name."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.applications_dir, exist_ok=True)
+        os.makedirs(self.managed_dir, exist_ok=True)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _write_settings(self, flag):
+        config_dir = os.path.join(self.config_home,
+                                  'io.github.jeffsauer.appimage-bar-widget')
+        os.makedirs(config_dir, exist_ok=True)
+        with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
+            json.dump({'include_version_in_menu': flag}, f)
+
+    def _appimage(self, name='fakeapp.appimage'):
+        path = os.path.join(self.managed_dir, name)
+        if not os.path.isfile(path):
+            Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        return path
+
+    def _entry(self, filename, name, version='1.0', appimage=None,
+               comment='A comment that must survive'):
+        appimage = appimage if appimage is not None else self._appimage()
+        path = os.path.join(self.applications_dir, filename)
+        lines = ['[Desktop Entry]', f'Name={name}',
+                 f'Comment={comment}',
+                 f'Exec=env DESKTOPINTEGRATION=1 {appimage}',
+                 f'TryExec={appimage}',
+                 'Type=Application', 'Terminal=false']
+        if version is not None:
+            lines.append(f'X-AppImage-Version={version}')
+        Path(path).write_text('\n'.join(lines) + '\n')
+        return path
+
+    def _name_of(self, path):
+        return DesktopEntry(path=path).getName()
+
+    def _applications_text(self):
+        return {os.path.join(self.applications_dir, p):
+                Path(os.path.join(self.applications_dir, p)).read_text()
+                for p in sorted(os.listdir(self.applications_dir))}
+
+    def _refresh(self, *extra):
+        proc = self.run_cli('--refresh-menu-names', '--json', *extra)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    # ------------------------------------------------------------------ tests
+
+    def test_default_strips_the_suffix_from_a_version_suffixed_entry(self):
+        entry = self._entry('fakeapp.desktop', 'Fake App (1.0)')
+        doc = self._refresh()
+        self.assertEqual(doc['include_version_in_menu'], False)
+        self.assertEqual(doc['result'], 'refreshed')
+        self.assertEqual(self._name_of(entry), 'Fake App')
+        self.assertEqual(doc['refreshed'][0]['name'], 'Fake App')
+
+    def test_default_strips_a_stale_md5_hash_suffix(self):
+        entry = self._entry('fakeapp.desktop', 'Fake App (77efdf)')
+        doc = self._refresh()
+        self.assertEqual(self._name_of(entry), 'Fake App')
+        self.assertEqual(doc['result'], 'refreshed')
+
+    def test_on_adds_the_suffix_to_a_plain_entry(self):
+        self._write_settings(True)
+        entry = self._entry('fakeapp.desktop', 'Fake App')
+        doc = self._refresh()
+        self.assertEqual(doc['include_version_in_menu'], True)
+        self.assertEqual(doc['result'], 'refreshed')
+        self.assertEqual(self._name_of(entry), 'Fake App (1.0)')
+
+    def test_on_leaves_a_versionless_entry_alone(self):
+        self._write_settings(True)
+        entry = self._entry('fakeapp.desktop', 'Fake App', version=None)
+        doc = self._refresh()
+        self.assertEqual(self._name_of(entry), 'Fake App')
+        self.assertEqual(doc['result'], 'unchanged')
+        self.assertEqual(doc['refreshed'], [])
+
+    def test_on_leaves_a_matching_entry_alone(self):
+        self._write_settings(True)
+        entry = self._entry('fakeapp.desktop', 'Fake App (1.0)')
+        doc = self._refresh()
+        self.assertEqual(self._name_of(entry), 'Fake App (1.0)')
+        self.assertEqual(doc['result'], 'unchanged')
+        self.assertEqual(doc['unchanged'], 1)
+
+    def test_off_leaves_a_non_removable_parenthetical_alone(self):
+        entry = self._entry('fakeapp.desktop', 'Fake App (Beta)')
+        doc = self._refresh()
+        self.assertEqual(self._name_of(entry), 'Fake App (Beta)')
+        self.assertEqual(doc['result'], 'unchanged')
+
+    def test_off_leaves_a_parenthetical_matching_a_different_version_alone(self):
+        # A hand-written entry whose " (x.y.z)" suffix does not match the
+        # version recorded in the file is not the plugin's suffix and is
+        # never rewritten.
+        entry = self._entry('fakeapp.desktop', 'Fake App (2.0)', version='1.0')
+        doc = self._refresh()
+        self.assertEqual(self._name_of(entry), 'Fake App (2.0)')
+        self.assertEqual(doc['result'], 'unchanged')
+
+    def test_other_fields_and_apps_ini_are_never_touched(self):
+        entry = self._entry('fakeapp.desktop', 'Fake App (1.0)', comment='Keep me')
+        apps_ini = os.path.join(self.config_home,
+                                'io.github.jeffsauer.appimage-bar-widget',
+                                'apps.ini')
+        before_ini = None
+        if os.path.isfile(apps_ini):
+            with open(apps_ini, 'r', encoding='utf-8') as f:
+                before_ini = f.read()
+        before = self._applications_text()
+
+        self._refresh()
+
+        after = self._applications_text()
+        self.assertEqual(self._name_of(entry), 'Fake App')
+        # Every other field (Exec/TryExec/Comment/Version) survives.
+        rewritten = after[entry]
+        self.assertIn('Comment=Keep me', rewritten)
+        self.assertIn('X-AppImage-Version=1.0', rewritten)
+        self.assertIn('Exec=', rewritten)
+        self.assertIn('TryExec=', rewritten)
+        if before_ini is not None:
+            with open(apps_ini, 'r', encoding='utf-8') as f:
+                self.assertEqual(f.read(), before_ini)
+
+    def test_missing_appimage_entry_is_untouched(self):
+        # Not installable through the listing (the AppImage is gone), so the
+        # entry is neither refreshed nor removed.
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        entry = self._entry('stale.desktop', 'Fake App (1.0)', appimage=appimage)
+        doc = self._refresh()
+        self.assertEqual(doc['result'], 'unchanged')
+        self.assertEqual(self._name_of(entry), 'Fake App (1.0)')
+
+    def test_out_of_folder_entry_is_untouched(self):
+        outside = os.path.join(self.home, 'elsewhere', 'demo.appimage')
+        os.makedirs(os.path.dirname(outside), exist_ok=True)
+        Path(outside).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02')
+        entry = self._entry('outside.desktop', 'Outside App (1.0)',
+                            appimage=outside)
+        doc = self._refresh()
+        self.assertEqual(self._name_of(entry), 'Outside App (1.0)')
+        self.assertEqual(doc['result'], 'unchanged')
+
+    def test_unknown_option_is_refused(self):
+        proc = self.run_cli('--refresh-menu-names', '--bogus', '--json')
+        self.assertEqual(proc.returncode, 2)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'error')
+
+    def test_plain_output_says_something_useful(self):
+        entry = self._entry('fakeapp.desktop', 'Fake App (1.0)')
+        proc = self.run_cli('--refresh-menu-names')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('1 menu entry', proc.stdout)
+        self.assertEqual(self._name_of(entry), 'Fake App')

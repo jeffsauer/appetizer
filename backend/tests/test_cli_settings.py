@@ -20,8 +20,7 @@ class SettingsCliTests(FakeXDGTestCase):
         self.assertEqual(payload['schema_version'], 1)
         self.assertEqual(set(payload['settings']), {
             'appimages_default_folder',
-            'manage_files_outside_default_folder',
-            'move_appimage_on_integration',
+            'include_version_in_menu',
             'update_check_enabled',
             'update_check_interval_minutes',
             'update_check_delay_minutes'})
@@ -48,8 +47,7 @@ class SettingsCliTests(FakeXDGTestCase):
         # every value shape: bools, the interval floor, zero delay, folder
         for assignment, expected in [
                 ('update_check_enabled=false', False),
-                ('manage_files_outside_default_folder=off', False),
-                ('move_appimage_on_integration=on', True),
+                ('include_version_in_menu=true', True),
                 ('update_check_interval_minutes=15', 15),
                 ('update_check_delay_minutes=0', 0),
                 ('appimages_default_folder=~/Apps2', '~/Apps2')]:

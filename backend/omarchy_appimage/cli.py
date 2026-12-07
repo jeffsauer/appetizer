@@ -70,6 +70,7 @@ from .commands.first_run import (cmd_first_run_integrate,
 from .commands.verify_menu import (cmd_verify_menu_entries,
                                    cmd_remove_duplicate,
                                    cmd_clean_menu,
+                                   cmd_refresh_menu_names,
                                    duplicates_for_mutation, scan_duplicates)
 # shared singletons the tests reach through this facade
 from . import janitor
@@ -174,6 +175,11 @@ Commands:
                            live update job owns are skipped. Same surgical
                            rules as --remove-duplicate; the AppImage itself
                            is never touched
+  --refresh-menu-names    Rewrite every installed menu entry's Name to
+                           match the include_version_in_menu setting: on,
+                           entries carrying a version get the " (<version>)"
+                           suffix; off, the suffix is stripped. Only the
+                           Name is touched — nothing is deleted or moved
 
 Options:
   --json                   Machine-readable JSON on stdout (requires --yes
@@ -220,6 +226,7 @@ COMMANDS = {
     'verify-menu-entries': cmd_verify_menu_entries,
     'remove-duplicate': cmd_remove_duplicate,
     'clean-menu': cmd_clean_menu,
+    'refresh-menu-names': cmd_refresh_menu_names,
 }
 
 

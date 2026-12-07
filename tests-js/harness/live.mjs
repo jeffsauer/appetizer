@@ -61,6 +61,15 @@ const build = () => {
 
   const configDir = join(configHome, "io.github.jeffsauer.appimage-bar-widget")
   mkdirSync(configDir, { recursive: true })
+  // The managed folder must match where the fixture writes apps: the plugin
+  // manages only appimages_default_folder.
+  writeFileSync(join(configDir, "settings.json"), JSON.stringify({
+    appimages_default_folder: "~/AppImages",
+    include_version_in_menu: false,
+    update_check_enabled: true,
+    update_check_interval_minutes: 1500,
+    update_check_delay_minutes: 5,
+  }))
   const appsIni = join(configDir, "apps.ini")
   writeFileSync(appsIni,
     `[app.${createHash("md5").update(stale.appimage).digest("hex")}]\n`

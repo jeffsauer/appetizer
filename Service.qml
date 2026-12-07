@@ -274,15 +274,22 @@ Item {
   }
 
   // The additive duplicate-scan verdict in the first-run document or the
-  // async job document: journal one warning per group (the panel renders the
-  // authoritative list from the store). A clean scan or a missing verdict
-  // is a no-op, so a quiet scan stays quiet.
+  // async job document: journal one warning per group AND one per
+  // out-of-folder entry (the panel renders the authoritative list from the
+  // store). A clean scan or a missing verdict is a no-op, so a quiet scan
+  // stays quiet.
   function journalDuplicates(duplicates) {
     for (var i = 0; i < duplicates.duplicates.length; i++) {
       var group = duplicates.duplicates[i]
       console.warn("appimage service: duplicate menu entry —",
         (group.name !== "" ? group.name : group.entries[0].path),
         "(" + group.reason + ", " + group.entries.length + " entries)")
+    }
+    for (var j = 0; j < duplicates.outsideManagedFolder.length; j++) {
+      var entry = duplicates.outsideManagedFolder[j]
+      console.warn("appimage service: AppImage outside the managed folder —",
+        (entry.name !== "" ? entry.name : entry.path),
+        "(" + entry.path + ")")
     }
   }
 
@@ -375,9 +382,17 @@ Item {
       if (decision.duplicates) {
         if (Model.hasDuplicateGroups(decision.duplicates)) {
           journalDuplicates(decision.duplicates)
+          var groupCount = decision.duplicates.duplicates.length
+          var outsideCount = decision.duplicates.outsideManagedFolder.length
+          var parts = []
+          if (groupCount > 0)
+            parts.push(Model.formatCount(groupCount,
+              "%1 duplicate menu entry group(s)"))
+          if (outsideCount > 0)
+            parts.push(Model.formatCount(outsideCount,
+              "%1 out-of-folder menu entry/entries"))
           notifyDesktop("Duplicate menu entries",
-            Model.formatCount(decision.duplicates.duplicates.length,
-              "%1 duplicate menu entry group(s) — use Clean up to review and remove them"))
+            parts.join(" and ") + " — use Clean up to review and remove them")
         }
         Model.setDuplicates(decision.duplicates)
       }

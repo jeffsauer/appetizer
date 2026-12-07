@@ -34,9 +34,6 @@ class ListingMixin:
         return ' '.join(shlex.split(default_args))
 
     def list_installed(self) -> list:
-        default_folder_path = self._get_appimages_default_destination_path()
-        manage_from_outside = settings.load_settings()[
-            'manage_files_outside_default_folder']
         output = []
 
         # desktop_file_path -> recorded install config, scanned once. The
@@ -130,43 +127,47 @@ class ListingMixin:
                     exec_arguments = self._recorded_exec_arguments(
                         desktop_to_config.get(desktop_path))
 
-                exec_in_default_folder = os.path.isfile(os.path.join(
-                    default_folder_path, os.path.basename(exec_location)))
-                exec_in_folder = True if manage_from_outside \
-                    else exec_in_default_folder
-                app_version = self._get_app_version(
-                    None, desktop_entry=entry)
-                file_size = os.stat(exec_location).st_size
-
-                if exec_in_folder and self.can_install_file(exec_location):
-                    list_element = AppImageListElement(
-                        name=entry.getName(),
-                        desktop_file_path=desktop_path,
-                        description=entry.getComment(),
-                        version=(app_version or None),
-                        installed_status=InstalledStatus.INSTALLED,
-                        file_path=exec_location,
-                        provider=self.name,
-                        desktop_entry=entry,
-                        trusted=True,
-                        external_folder=(not exec_in_default_folder),
-                        exec_arguments=exec_arguments,
-                        env_variables=exec_env_variables,
-                        size=file_size,
-                    )
-                    list_element.architecture = None
-                    output.append(list_element)
-                    if recovered:
-                        self._repair_clobbered_desktop(desktop_path,
-                                                       recorded)
-                    self._repair_entry_point_dir(
-                        desktop_path, desktop_to_config.get(desktop_path),
-                        entry, exec_location, exec_arguments,
-                        exec_env_variables)
-                else:
+                # The plugin manages exactly the configured folder: an
+                # entry whose AppImage lives anywhere else is invisible
+                # here (check-updates iterate this listing, the panel
+                # renders it, and the menu-entry cleanup removes the
+                # entry itself).
+                if not settings.is_in_managed_folder(exec_location):
+                    logging.debug('%s skipped: %s is outside the managed '
+                                  'folder',
+                                  desktop_path, exec_location)
+                    continue
+                if not self.can_install_file(exec_location):
                     logging.debug('%s skipped because %s is not a '
                                   'supported file type',
                                   desktop_path, exec_location)
+                    continue
+                app_version = self._get_app_version(
+                    None, desktop_entry=entry)
+                file_size = os.stat(exec_location).st_size
+                list_element = AppImageListElement(
+                    name=entry.getName(),
+                    desktop_file_path=desktop_path,
+                    description=entry.getComment(),
+                    version=(app_version or None),
+                    installed_status=InstalledStatus.INSTALLED,
+                    file_path=exec_location,
+                    provider=self.name,
+                    desktop_entry=entry,
+                    trusted=True,
+                    exec_arguments=exec_arguments,
+                    env_variables=exec_env_variables,
+                    size=file_size,
+                )
+                list_element.architecture = None
+                output.append(list_element)
+                if recovered:
+                    self._repair_clobbered_desktop(desktop_path,
+                                                   recorded)
+                self._repair_entry_point_dir(
+                    desktop_path, desktop_to_config.get(desktop_path),
+                    entry, exec_location, exec_arguments,
+                    exec_env_variables)
 
             except Exception as e:
                 logging.warning('%s: %s', desktop_path, e)
@@ -194,6 +195,12 @@ class ListingMixin:
                 continue
             appimage_path = (rec.get('appimage_path', '')
                              or rec.get('file_path', ''))
+            if not appimage_path or not settings.is_in_managed_folder(
+                    appimage_path):
+                # An orphaned record for an AppImage outside the managed
+                # folder is not an orphan the plugin manages: invisible and
+                # unresolvable, like every out-of-folder entry.
+                continue
             stale.append(AppImageListElement(
                 name=rec.get('name', '') or os.path.basename(appimage_path),
                 description='',

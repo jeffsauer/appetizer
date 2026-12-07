@@ -111,11 +111,29 @@ def _entry_kind(entry, exec_text):
     return 'user'
 
 
+def _is_inside_managed(target):
+    """True/False/None: whether the entry's resolved .appimage target
+    lives inside the managed folder.
+
+    None when the target cannot be judged — no target, or a relative one
+    whose meaning would depend on the caller's cwd. An entry whose
+    containment cannot be proven is never treated as out-of-folder, the
+    same rule the stale check applies: prove it, never guess it."""
+    if not target:
+        return None
+    resolved = _normalize_target(target)
+    if not resolved or not os.path.isabs(resolved):
+        return None
+    return settings.is_in_managed_folder(resolved)
+
+
 def _collect_entries(applications_dir):
     """Read every top-level *.desktop in `applications_dir`.
 
     Returns (entries, skipped): entries are AppImage-derived, normalized
-    {path, name, execTarget, kind} dicts; skipped is [{path, error}].
+    {path, name, execTarget, kind, in_managed} dicts — `in_managed` is
+    True/False/None (None = the target cannot be judged); skipped is
+    [{path, error}].
 
     Never raises for a broken entry; only a directory that cannot be
     listed or walked is a typed failure (the caller decides whether that
@@ -159,6 +177,7 @@ def _collect_entries(applications_dir):
             'name': (entry.getName() or '').strip(),
             'execTarget': _normalize_target(target) if target else '',
             'kind': _entry_kind(entry, exec_text),
+            'in_managed': _is_inside_managed(target),
         })
 
     entries.sort(key=lambda e: e['path'])
@@ -257,16 +276,24 @@ def scan_duplicates():
             'checked': 0,
             'skipped': [],
             'duplicates': [],
+            'outside_managed_folder': [],
         }
 
     entries, skipped = _collect_entries(applications_dir)
     groups = _group_entries(entries)
+    outside = [{
+        'path': e['path'],
+        'name': e['name'],
+        'execTarget': e['execTarget'],
+        'kind': e['kind'],
+    } for e in entries if e['in_managed'] is False]
     return {
         'schema_version': constants.JSON_SCHEMA_VERSION,
-        'result': 'duplicates' if groups else 'clean',
+        'result': 'duplicates' if (groups or outside) else 'clean',
         'checked': len(entries),
         'skipped': skipped,
         'duplicates': groups,
+        'outside_managed_folder': outside,
     }
 
 
@@ -490,7 +517,8 @@ def cmd_verify_menu_entries(args):
         return EXIT_OK
 
     print(f'Checked {doc["checked"]} AppImage-derived menu entry/entries; '
-          f'{len(doc["duplicates"])} duplicate group(s)')
+          f'{len(doc["duplicates"])} duplicate group(s); '
+          f'{len(doc["outside_managed_folder"])} outside the managed folder')
     for group in doc['duplicates']:
         print()
         if group['name']:
@@ -498,6 +526,11 @@ def cmd_verify_menu_entries(args):
         else:
             print(f'  {group["reason"]}:')
         for entry in group['entries']:
+            print(f'    - {entry["path"]} ({entry["kind"]})')
+    if doc['outside_managed_folder']:
+        print()
+        print('  outside the managed folder:')
+        for entry in doc['outside_managed_folder']:
             print(f'    - {entry["path"]} ({entry["kind"]})')
     if doc['skipped']:
         print()
@@ -598,29 +631,56 @@ def _is_stale(entry):
 
 def _keeper_for_group(group):
     """The one entry a duplicate group keeps, or None when the whole
-    group is stale (then every entry goes).
+    group is stale or outside the managed folder (then every entry goes).
 
-    Rule, in order: a live plugin-owned entry, else a live user entry,
-    else nothing. Stale entries are never keepers."""
+    Rule, in order: a live plugin-owned entry inside the managed folder,
+    else a live entry inside the managed folder, else nothing. Stale or
+    out-of-managed-folder entries are never keepers."""
     for e in group['entries']:
-        if e['kind'] == 'plugin' and not _is_stale(e):
+        if e['in_managed'] and e['kind'] == 'plugin' and not _is_stale(e):
             return e
     for e in group['entries']:
-        if not _is_stale(e):
+        if e['in_managed'] and not _is_stale(e):
             return e
     return None
+
+
+def _cleanup_reason(entry):
+    """The removal reason for an ungrouped entry the scan flagged as a
+    cleanup candidate, or None when the entry must stay.
+
+    The managed-folder rule is the policy: an entry pointing at an
+    AppImage outside the folder is removed whatever else the scan knows
+    about it. A live managed entry is never a candidate."""
+    if entry['in_managed'] is False:
+        return 'outside-managed-folder'
+    if _is_stale(entry):
+        return 'stale'
+    return None
+
+
+def _group_member_reason(entry):
+    """The removal reason for a group member that is not the keeper."""
+    if entry['in_managed'] is False:
+        return 'outside-managed-folder'
+    if _is_stale(entry):
+        return 'stale'
+    return 'duplicate'
 
 
 def cmd_clean_menu(args):
     """--clean-menu [--yes|--json] [--delete]
 
-    Deletes stale and duplicate AppImage menu entries. Stale: the entry's
-    resolved .appimage target is missing on disk (an entry whose target
-    cannot be resolved is never treated as stale). Duplicate: the entry is
-    in a same-name/same-target group and is not the kept one — a live
-    plugin-owned entry beats a live user entry, and a group with no live
-    entry is deleted whole. Entries a live update job owns are skipped,
-    reported, never fatal.
+    Deletes stale, duplicate and out-of-folder AppImage menu entries.
+    Stale: the entry's resolved .appimage target is missing on disk (an
+    entry whose target cannot be resolved is never treated as stale).
+    Duplicate: the entry is in a same-name/same-target group and is not
+    the kept one — a live plugin-owned entry beats a live user entry, and
+    a group with no live, in-folder entry is deleted whole. Out-of-folder:
+    the entry's resolved .appimage target lives outside the managed folder
+    — the plugin manages only that folder, so the entry is removed
+    whatever else the scan knows (the folder rule is the policy). Entries
+    a live update job owns are skipped, reported, never fatal.
 
     Never touches the AppImage file itself, out-of-scope entries, or an
     entry the scan would not see. Deletion uses the same surgical rules as
@@ -668,12 +728,13 @@ def cmd_clean_menu(args):
                 kept.append({'path': e['path'], 'name': e['name'],
                              'kind': e['kind'], 'reason': 'duplicate-keeper'})
                 continue
-            plan.append((e, 'stale' if _is_stale(e) else 'duplicate'))
+            plan.append((e, _group_member_reason(e)))
     for e in entries:
         if e['path'] in in_group:
             continue
-        if _is_stale(e):
-            plan.append((e, 'stale'))
+        reason = _cleanup_reason(e)
+        if reason:
+            plan.append((e, reason))
 
     plan.sort(key=lambda item: item[0]['path'])
     kept.sort(key=lambda item: item['path'])
@@ -723,7 +784,7 @@ def cmd_clean_menu(args):
         if kept:
             print(f'Kept: {len(kept)} duplicate group keeper'
                   f'{"s" if len(kept) != 1 else ""} '
-                  f'(plugin-owned and live entries are kept)')
+                  f'(live entries in the managed folder are kept)')
         if skipped:
             print(f'Skipped: {len(skipped)} — owned by a running update')
         q = (f'Remove {len(to_remove)} menu entries?')
@@ -805,3 +866,100 @@ def _print_failed(failed):
     print('Failed (not removed):')
     for item in failed:
         print(f'  {item["path"]}  — {item["error"]}')
+
+
+# ---- menu-entry name refresh --------------------------------------------------
+#
+# The desktop menu shows the entry's Name as-is, so the include_version_in_menu
+# setting — which decides whether the Name carries a " (<version>)" suffix —
+# is otherwise only as new as the install that wrote the file. Toggling the
+# setting has to re-write every installed entry so its Name matches right now.
+#
+# Only the Name is touched: every other field is preserved, and an entry
+# whose Name already matches is left byte-identical. The AppImage file,
+# apps.ini records and entries outside the managed folder are never touched
+# (the listing only sees the managed folder).
+
+_NAME_SUFFIX_RE = re.compile(r'^([\s\S]*) \(([^()]*)\)$')
+_HASH_SHAPE_RE = re.compile(r'^[0-9a-f]{6}$')
+
+
+def _plain_entry_name(name, version):
+    """The Name with any removable suffix stripped: the exact " (<version>)"
+    suffix the plugin appends at install time (comparing against the
+    entry's own X-AppImage-Version), or a stale md5-hash artifact
+    ("Terax (77efdf)"). Anything else the name carries is part of the
+    name. Mirrors the strip rule in lib/Model.js `displayName()`."""
+    stripped = (name or '').strip()
+    match = _NAME_SUFFIX_RE.match(stripped)
+    if not match:
+        return stripped
+    inner = match.group(2)
+    if inner == '':
+        return stripped
+    if (version and inner == version) or _HASH_SHAPE_RE.match(inner):
+        return match.group(1).rstrip()
+    return stripped
+
+
+def cmd_refresh_menu_names(args):
+    """--refresh-menu-names [--json]
+
+    Rewrites the Name of every installed menu entry to match the
+    include_version_in_menu setting: on, an entry that states a version
+    (X-AppImage-Version, the only version source) carries the same
+    " (<version>)" suffix plan_install writes; off, the suffix and a stale
+    md5-hash artifact are stripped, leaving the plain name. An entry that
+    states no version never gains a suffix — there is no version to show.
+
+    Never fails a caller: an unreadable entry is logged and skipped, like
+    the listing. Exits 0."""
+    _reject_unknown_options(args, {'--json'})
+    json_output = '--json' in args
+
+    include_version = settings.load_settings()['include_version_in_menu']
+
+    refreshed = []
+    unchanged = 0
+    for el in appimage_provider.list_installed():
+        desktop_path = el.desktop_file_path
+        if not desktop_path or not os.path.isfile(desktop_path):
+            continue
+        try:
+            entry = DesktopEntry(path=desktop_path)
+        except Exception as e:
+            logging.warning('refresh-menu-names: could not read %s: %s',
+                            desktop_path, e)
+            continue
+        current = (entry.getName() or '').strip()
+        if not current:
+            continue
+        version = (entry.get('X-AppImage-Version') or '').strip()
+        plain = _plain_entry_name(current, version)
+        if not plain:
+            continue
+        new_name = (f'{plain} ({version})'
+                    if (include_version and version) else plain)
+        if new_name == current:
+            unchanged += 1
+            continue
+        entry.Name.default_text = new_name
+        entry.write_file(desktop_path)
+        refreshed.append({'path': desktop_path, 'name': new_name})
+
+    if json_output:
+        _print_json({
+            'schema_version': constants.JSON_SCHEMA_VERSION,
+            'result': 'refreshed' if refreshed else 'unchanged',
+            'include_version_in_menu': include_version,
+            'refreshed': refreshed,
+            'unchanged': unchanged,
+        })
+    else:
+        n = len(refreshed)
+        if n:
+            print(f'Refreshed {n} menu entr{"y" if n == 1 else "ies"} to match '
+                  'the version setting.')
+        else:
+            print('Menu entries already match the version setting.')
+    return EXIT_OK

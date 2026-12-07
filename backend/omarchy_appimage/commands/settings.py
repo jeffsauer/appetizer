@@ -252,8 +252,7 @@ def cmd_set_setting(args: list) -> int:
     if not sep or not raw_value.strip():
         raise UsageError(f'missing value for setting {key!r}')
 
-    if key in ('manage_files_outside_default_folder',
-               'move_appimage_on_integration',
+    if key in ('include_version_in_menu',
                'update_check_enabled'):
         value = _parse_bool_word(raw_value, key)
     elif key == 'update_check_interval_minutes':

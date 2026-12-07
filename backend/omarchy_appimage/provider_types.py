@@ -59,7 +59,6 @@ class AppImageListElement():
     version: Optional[str] = None
     extracted: Optional[extractor.ExtractedAppImage] = None
     local_file: Optional[bool] = None
-    external_folder: bool = False
     desktop_file_path: Optional[str] = None
     size: int = 0
 

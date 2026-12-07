@@ -201,13 +201,16 @@ Panel {
   property int editInterval: 1500
   property int editDelay: 5
   property string editFolder: ""
-  property bool editManageOutside: true
-  property bool editMoveOnIntegration: true
+  property bool editIncludeVersion: false
   property var pendingSettingKeys: []
   // Set when the pending queue changes which files the listing can see
-  // (folder or the outside-containment rule) — the chain re-lists after it
-  // finishes instead of only re-reading --settings.
+  // (the folder is the only rule) — the chain re-lists after it finishes
+  // instead of only re-reading --settings.
   property bool pendingSettingRelist: false
+  // Set when the pending queue changes the installed entries' Name (the
+  // version-suffix rule) — the chain re-writes every entry via
+  // --refresh-menu-names after it finishes.
+  property bool pendingSettingRefreshNames: false
 
   // Per-app source editor: one editor at a time, keyed by desktop_id. Field
   // values live as strings ("true"/"false" for bools) so the Save argv can
@@ -787,8 +790,7 @@ Panel {
     editInterval = Model.state.settings.intervalMinutes
     editDelay = Model.state.settings.delayMinutes
     editFolder = Model.state.settings.defaultFolder
-    editManageOutside = Model.state.settings.manageOutside
-    editMoveOnIntegration = Model.state.settings.moveOnIntegrate
+    editIncludeVersion = Model.state.settings.includeVersion
   }
 
   // Re-read --settings from the backend so the card shows truth (opening
@@ -827,8 +829,7 @@ Panel {
       intervalMinutes: editInterval,
       delayMinutes: editDelay,
       defaultFolder: editFolder,
-      manageOutside: editManageOutside,
-      moveOnIntegrate: editMoveOnIntegration
+      includeVersion: editIncludeVersion
     })
     if (diff.invalid.length > 0) {
       Model.setError(strings.settingsFolderInvalid)
@@ -845,7 +846,28 @@ Panel {
     settingsBusy = true
     pendingSettingKeys = diff.queue
     pendingSettingRelist = Model.settingsQueueRelists(diff.queue)
+    pendingSettingRefreshNames = Model.settingsQueueRefreshesNames(diff.queue)
     runNextSettingSave()
+  }
+
+  // The chain converged on what the backend stored: close the card,
+  // re-read --settings (the card shows truth and the service's check-timer
+  // reschedules off the bump), then re-list when the queue changed which
+  // files the listing can see. `options.status` sets the status line;
+  // leave it unset when the refresh-menu-names call already reported an
+  // error — the failure banner must not be overwritten by a success line.
+  function settleSettingsSave(options) {
+    options = options || {}
+    settingsOpen = false
+    loadSettingsCard()
+    if (options.status) Model.setStatus(options.status)
+    syncFromModel()
+    // The folder decides which files the listing sees: without a re-list
+    // the rows would keep the pre-save containment for a full visit.
+    if (pendingSettingRelist) {
+      pendingSettingRelist = false
+      refresh()
+    }
   }
 
   function runNextSettingSave() {
@@ -853,20 +875,22 @@ Panel {
     if (pendingSettingKeys.length === 0) {
       pendingSettingKeys = []
       settingsBusy = false
-      // The chain converged on what the backend stored; the card has done
-      // its job — close it. The re-read still runs: it settles the store
-      // (and the service's check-timer reschedule) and the re-list follows.
-      settingsOpen = false
-      loadSettingsCard()
-      Model.setStatus(strings.settingsSaved)
-      syncFromModel()
-      // The folder and the outside rule decide which files the listing
-      // sees: without a re-list the rows would keep the pre-save containment
-      // for a full visit.
-      if (pendingSettingRelist) {
-        pendingSettingRelist = false
-        refresh()
+      // The version suffix lives in the installed entries' Name, so a
+      // toggle of the setting re-writes every entry before the panel
+      // settles — the menu must not keep the pre-save names.
+      if (pendingSettingRefreshNames) {
+        pendingSettingRefreshNames = false
+        callBackend(["--refresh-menu-names", "--json"], null, function(result) {
+          if (!result.ok) {
+            reportFailure(result, "refresh-menu-names")
+            settleSettingsSave()
+            return
+          }
+          settleSettingsSave({ status: strings.settingsSavedMenus })
+        })
+        return
       }
+      settleSettingsSave({ status: strings.settingsSaved })
       return
     }
     var kv = pendingSettingKeys.shift()
@@ -875,6 +899,8 @@ Panel {
         // Abort the chain on failure; the reload keeps the card honest
         // about what actually stuck.
         pendingSettingKeys = []
+        pendingSettingRelist = false
+        pendingSettingRefreshNames = false
         settingsBusy = false
         reportFailure(result, "set-setting")
         loadSettingsCard()
@@ -1393,8 +1419,7 @@ Panel {
             editInterval: root.editInterval
             editDelay: root.editDelay
             editFolder: root.editFolder
-            editManageOutside: root.editManageOutside
-            editMoveOnIntegration: root.editMoveOnIntegration
+            editIncludeVersion: root.editIncludeVersion
             strings: root.strings
             foreground: root.foreground
             dim: root.dim
@@ -1402,12 +1427,9 @@ Panel {
             controlHeight: root.controlHeight
             onEnableToggled: root.editEnabled = !root.editEnabled
             onFolderEdited: function(v) { root.editFolder = v }
+            onIncludeVersionToggled: root.editIncludeVersion = !root.editIncludeVersion
             onIntervalEdited: function(v) { root.editInterval = v }
             onDelayEdited: function(v) { root.editDelay = v }
-            onMoveOnIntegrateToggled:
-              root.editMoveOnIntegration = !root.editMoveOnIntegration
-            onManageOutsideToggled:
-              root.editManageOutside = !root.editManageOutside
             onSaveRequested: root.saveSettings()
             onCancelRequested: root.cancelSettings()
           }

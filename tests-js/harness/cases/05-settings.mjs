@@ -6,7 +6,8 @@ export function run() {
   const settings = Model.parseSettingsJson(cap("settings.json"))
   check("settings ok", settings.ok === true)
   check("settings mapped", settings.settings.enabled === true
-    && settings.settings.intervalMinutes === 1500 && settings.settings.delayMinutes === 5)
+    && settings.settings.intervalMinutes === 1500 && settings.settings.delayMinutes === 5
+    && settings.settings.includeVersion === false)
 
   // Tolerant defaults: missing/null keys fall back (1500/5/on) instead of 0.
   const tolerantSettings = Model.parseSettingsJson(
@@ -22,19 +23,23 @@ export function run() {
   check("settings floors", flooredSettings.settings.intervalMinutes === 15
     && flooredSettings.settings.delayMinutes === 0)
 
-  // The file-management keys ride the same document: parsed and mapped.
-  check("settings file keys parsed from the capture",
-    settings.settings.defaultFolder === "~/Applications"
-    && settings.settings.manageOutside === true
-    && settings.settings.moveOnIntegrate === true)
+  // The folder key rides the same document: parsed and mapped.
+  check("settings file key parsed from the capture",
+    settings.settings.defaultFolder === "~/Applications")
 
-  // Tolerant defaults for an older backend that omits those keys.
+  // Tolerant defaults for an older backend that omits the keys.
   const oldBackend = Model.parseSettingsJson(
     '{"settings":{"update_check_interval_minutes":30}}')
   check("settings file-key defaults", oldBackend.ok === true
     && oldBackend.settings.defaultFolder === "~/Applications"
-    && oldBackend.settings.manageOutside === true
-    && oldBackend.settings.moveOnIntegrate === true)
+    && oldBackend.settings.includeVersion === false)
+
+  // The version flag is opt-in: any truthy-ish value but a literal true is
+  // stored as off — an absent or garbage key cannot turn the suffix on.
+  check("settings version flag is strict", Model.parseSettingsJson(
+    '{"settings":{"include_version_in_menu":true}}').settings.includeVersion === true
+    && Model.parseSettingsJson(
+    '{"settings":{"include_version_in_menu":"yes"}}').settings.includeVersion === false)
 
   // The folder is trimmed like everything else; a missing value stays "".
   const trimmed = Model.parseSettingsJson(
@@ -45,31 +50,28 @@ export function run() {
   check("applySettings stores", Model.state.settings.enabled === true
     && Model.state.settings.intervalMinutes === 1500 && Model.state.settings.delayMinutes === 5
     && Model.state.settings.defaultFolder === "~/Applications"
-    && Model.state.settings.manageOutside === true
-    && Model.state.settings.moveOnIntegrate === true)
+    && Model.state.settings.includeVersion === false)
 
   // ---- the save-chain diff ─────────────────────────────────────────────────
   const stored = { enabled: false, intervalMinutes: 60, delayMinutes: 5,
-                   defaultFolder: "~/Applications", manageOutside: true,
-                   moveOnIntegrate: true }
+                   defaultFolder: "~/Applications", includeVersion: false }
 
   // A no-op working copy saves nothing.
   check("settingsDiff: identical working copy is empty",
     Model.settingsDiff(stored, {
       enabled: false, intervalMinutes: 60, delayMinutes: 5,
-      defaultFolder: "~/Applications", manageOutside: true, moveOnIntegrate: true
+      defaultFolder: "~/Applications", includeVersion: false
     }).queue.length === 0)
 
   // Each changed key produces its --set-setting token; floors clamp first.
   check("settingsDiff: the changed keys",
     Model.settingsDiff(stored, {
       enabled: true, intervalMinutes: 5, delayMinutes: -9,
-      defaultFolder: "/opt/apps", manageOutside: false, moveOnIntegrate: false
+      defaultFolder: "/opt/apps", includeVersion: true
     }).queue.join(",") === (
       "update_check_enabled=true,update_check_interval_minutes=15," +
       "update_check_delay_minutes=0,appimages_default_folder=/opt/apps," +
-      "manage_files_outside_default_folder=false," +
-      "move_appimage_on_integration=false"))
+      "include_version_in_menu=true"))
 
   // An empty working copy of the folder is a no-op, not a bogus write; a
   // relative folder is rejected in `invalid` instead of aborting the chain.
@@ -82,11 +84,15 @@ export function run() {
     && Model.settingsFolderValid("relative/apps") === false
     && Model.settingsFolderValid("") === false)
 
-  check("settingsQueueRelists: folder and outside-rule change the list",
+  check("settingsQueueRelists: folder change the list",
     Model.settingsQueueRelists(["appimages_default_folder=/opt/apps"]) === true
-    && Model.settingsQueueRelists(["manage_files_outside_default_folder=false"]) === true
     && Model.settingsQueueRelists(["update_check_enabled=false"]) === false
     && Model.settingsQueueRelists([]) === false)
+
+  check("settingsQueueRefreshesNames: version toggle rewrites the entries",
+    Model.settingsQueueRefreshesNames(["include_version_in_menu=true"]) === true
+    && Model.settingsQueueRefreshesNames(["appimages_default_folder=/opt/apps"]) === false
+    && Model.settingsQueueRefreshesNames([]) === false)
 
   const revisionAfterFirst = Model.state.settingsRevision
   Model.applySettings({ enabled: false, intervalMinutes: 60, delayMinutes: 0 })

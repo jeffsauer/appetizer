@@ -204,7 +204,13 @@ class UrlIntegrateTests(InProcessCliMixin, FakeXDGTestCase):
         # End to end: an AppImage that states no version of its own gets
         # the tag the URL names, written into the installed desktop entry
         # (X-AppImage-Version + the 'Name (version)' suffix) instead of
-        # being listed with no version at all.
+        # being listed with no version at all. The menu suffix is opt-in,
+        # so the test opts in.
+        config_dir = os.path.join(self.config_home,
+                                  'io.github.jeffsauer.appimage-bar-widget')
+        os.makedirs(config_dir, exist_ok=True)
+        with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
+            json.dump({'include_version_in_menu': True}, f)
         self._patch_download_and_api()
         real_load = cli.appimage_provider._load_appimage_metadata
         popped = []

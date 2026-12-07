@@ -15,8 +15,7 @@ from .utils import atomic_write
 
 _DEFAULTS = {
     'appimages_default_folder': constants.DEFAULT_APPIMAGES_FOLDER,
-    'manage_files_outside_default_folder': constants.DEFAULT_MANAGE_OUTSIDE,
-    'move_appimage_on_integration': constants.DEFAULT_MOVE_ON_INTEGRATION,
+    'include_version_in_menu': constants.DEFAULT_INCLUDE_VERSION_IN_MENU,
     # Background update checks: first check shortly after login, then
     # every 25 hours by default.
     'update_check_enabled': constants.DEFAULT_UPDATE_CHECK_ENABLED,
@@ -57,6 +56,24 @@ def appimages_folder() -> str:
     with `~` expanded like GearLever's _get_appimages_default_destination_path."""
     folder = load_settings()['appimages_default_folder']
     return os.path.abspath(os.path.expanduser(folder))
+
+
+def is_in_managed_folder(path: str) -> bool:
+    """True when `path` resolves inside the configured managed folder.
+
+    The containment test is realpath-based, so a symlinked managed folder or
+    a symlinked AppImage cannot bypass the managed-folder rule; a path that
+    cannot be resolved is never contained. The AppImage itself may not exist
+    (the stale-entry check is separate) — containment is about the path, not
+    the file."""
+    folder = appimages_folder()
+    try:
+        real_folder = os.path.realpath(folder)
+        real_path = os.path.realpath(os.path.expanduser(path or ''))
+    except OSError:
+        return False
+    return real_path == real_folder or \
+        real_path.startswith(real_folder + os.sep)
 
 
 # ------------------------------------------------------- update-check state

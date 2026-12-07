@@ -279,9 +279,11 @@ class InstallMixin:
         if el.update_logic is AppImageUpdateLogic.KEEP:
             # The display suffix carries the REAL version only — an image
             # without an X-AppImage-Version keeps its plain name (no md5
-            # hash suffix; see _get_app_version).
+            # hash suffix; see _get_app_version) — and only when the user
+            # opted into the menu version in settings.
             final_app_name = extracted_appimage.desktop_entry.getName()
-            if version:
+            include_version = settings.load_settings()['include_version_in_menu']
+            if version and include_version:
                 final_app_name += f' ({version})'
             jd_desktop_entry.Name.default_text = final_app_name
 
@@ -336,9 +338,12 @@ class InstallMixin:
         # update that moves the directory repairs the entry.
         app_config['launch_backend_dir'] = launch_backend_dir
 
+        # Integrations always move the file into the managed folder: the
+        # source is deleted after the copy lands (an in-place integration
+        # keeps the file, and a source already inside the folder has
+        # nothing to move).
         remove_original = (
             not in_place
-            and settings.load_settings()['move_appimage_on_integration']
             and os.path.dirname(source_appimage)
             != appimages_destination_path)
 

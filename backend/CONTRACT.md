@@ -145,7 +145,7 @@ exactly `missing`).
 Integrates an AppImage: extracts the `.desktop` entry + icon from the
 embedded squashfs, copies the AppImage to the managed folder (chmod 755),
 writes the desktop entry and icon, then **moves** (deletes) the original
-file (GearLever's `move-appimage-on-integration` default).
+file — a file that landed in the folder this way is the permanent one.
 
 - `--yes` is **required** with `--json` (no interactive prompts), otherwise
   exit code 2.
@@ -157,8 +157,9 @@ file (GearLever's `move-appimage-on-integration` default).
   always be added back.
 - Name conflict (same app, different content): default keeps both — the
   second copy gets a version-suffixed filename and a `Name (version)`
-  desktop name (GearLever behaviour). `--replace` overwrites the existing
-  installation in place instead.
+  desktop name when `include_version_in_menu` is on (GearLever behaviour,
+  off by default). `--replace` overwrites the existing installation in
+  place instead.
 
 `<path>` may also be an **https URL**. The URL is classified (first match
 wins) and routed to a download/verify path; after a successful install the
@@ -185,8 +186,9 @@ version source, and real AppImages ship without it (Terax, OpenTypeless).
 When the downloaded image states no version of its own, the **release tag**
 the URL names (cases 1 and 3–5 — from the URL itself or the release API;
 never invented for cases 2 and 6) is recorded as the app's version: it is
-written to the installed desktop entry's `X-AppImage-Version` (and to the
-keep-both `Name (version)` suffix) by `provider.apply_release_version`, so
+written to the installed desktop entry's `X-AppImage-Version` (and, when
+`include_version_in_menu` is on, to the keep-both `Name (version)`
+suffix) by `provider.apply_release_version`, so
 the app is listed with the release it actually is instead of with no
 version at all. An image that states its own `X-AppImage-Version` always
 wins. `--update` does the same with the tag of the release its manager just
@@ -360,6 +362,15 @@ when an async update lands a release with duplicates) and offers **per-entry
 removal** through `--remove-duplicate` — the human picks which entry to
 drop; a group is never removed wholesale.
 
+**Managed folder.** The plugin manages exactly the configured
+`appimages_default_folder`. Entries whose resolved `.appimage` target lives
+outside that folder are reported in an additive `outside_managed_folder`
+list (not in the groups) and count toward `result: "duplicates"` — but an
+entry whose target cannot be resolved is never treated as out-of-folder:
+containment must be proven, never guessed. The list also holds entries that
+are in a duplicate group, so every flagged entry is visible in exactly one
+place per list.
+
 The scan rides the mutation's **own** JSON document (an additive key,
 `schema_version` stays 1) — the mutation verbs do not get a second scan,
 and `--verify-menu-entries` is the standalone form of the same scan.
@@ -370,7 +381,7 @@ The pure scan: no side effects of any kind. Output is the same document
 shape the mutation documents carry:
 
 ```json
-{"schema_version": 1, "result": "clean" | "duplicates", "checked": <int>, "skipped": [{"path": "<abs>", "error": "<message>"}], "duplicates": [{"reason": "same-name" | "same-target" | "same-name+same-target" | "mixed", "name": "<group name>", "execTarget": "<resolved .appimage path>", "entries": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}]}
+{"schema_version": 1, "result": "clean" | "duplicates", "checked": <int>, "skipped": [{"path": "<abs>", "error": "<message>"}], "duplicates": [{"reason": "same-name" | "same-target" | "same-name+same-target" | "mixed", "name": "<group name>", "execTarget": "<resolved .appimage path>", "entries": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}], "outside_managed_folder": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}
 ```
 
 - `checked` is the number of readable AppImage-derived entries considered.
@@ -382,11 +393,19 @@ shape the mutation documents carry:
   the plugin's marker, `X-AppImage-Name`, or the plugin's `main.py` path)
   and `user` otherwise. Entries are sorted by path; groups are sorted by
   exec target (then name, then first entry path).
+- `outside_managed_folder` is an empty list on a clean scan; each entry
+  carries `path` / `name` / `execTarget` / `kind` (the same shapes as a
+  group entry) and is an entry whose resolved `.appimage` target lives
+  outside the managed folder. The list may include entries that are also
+  in a duplicate group; the verdict is `duplicates` whenever either list
+  is non-empty.
 - An applications directory that does not exist at all reports a clean
-  empty scan (`checked: 0`); a directory that exists but is not readable
-  is a typed operation error (exit 1, JSON error document).
-- Plain text (no `--json`): the counts, then one block per group — the
-  group's display name (or reason) and one line per entry.
+  empty scan (`checked: 0`, both lists empty); a directory that exists
+  but is not readable is a typed operation error (exit 1, JSON error
+  document).
+- Plain text (no `--json`): the counts, one block per group — the
+  group's display name (or reason) and one line per entry — then one
+  block per out-of-folder entry, then the skipped entries.
 
 ### `--remove-duplicate <target> [--yes] [--delete] [--json]`
 
@@ -430,8 +449,14 @@ arguments are accepted — the scan decides what goes.
   staleness must be proven, not guessed.
 - **Duplicate**: the entry is in a same-name/same-target group (same
   semantics as `--verify-menu-entries`) and is not the keeper. A group
-  keeps exactly one entry — a live plugin-owned entry, else a live user
-  entry; a group with no live entry is deleted whole.
+  keeps exactly one entry — a live plugin-owned entry inside the managed
+  folder, else a live user entry inside the managed folder; a group with
+  no live, in-folder entry is deleted whole.
+- **Out-of-folder**: the entry's resolved `.appimage` target lives outside
+  the managed folder — the plugin manages only that folder, so the entry
+  is removed whatever else the scan knows about it (the folder rule beats
+  the stale and duplicate reasons). The AppImage file itself is never
+  touched.
 
 Removal uses the same surgical rules as `--remove-duplicate`: the
 `.desktop` file always; plugin-owned entries also lose their plugin-owned
@@ -452,8 +477,9 @@ confirmation exits 0 with `Cancelled.`
 Exit codes:
 
 - `cleaned` — at least one entry was removed (`removed` lists the
-  per-entry results: `path` / `name` / `kind` / `reason` (`stale` or
-  `duplicate`) / `icon_deleted` / `record_deleted`).
+  per-entry results: `path` / `name` / `kind` / `reason` (`stale`,
+  `duplicate` or `outside-managed-folder`) / `icon_deleted` /
+  `record_deleted`).
 - `nothing` — the scan found no candidates (empty `removed`).
 - `skipped` — every candidate is owned by a running update (non-empty
   `skipped`, empty `removed`).
@@ -470,6 +496,54 @@ carries `deleted_permanently: true`.
 Plain text (no `--json`): the `cleaned` / `nothing` / `skipped` message,
 then one `removed <path>  (<reason>)` line per removed entry, plus the
 skipped and failed blocks.
+
+### `--refresh-menu-names [--json]`
+
+Rewrites every installed menu entry's `Name` to match the
+`include_version_in_menu` setting. No positional arguments are accepted.
+
+- With the setting **on**: an entry that states a version (`X-AppImage-Version`
+  — the only version source) carries the same ` (<version>)` suffix
+  `plan_install` writes.
+- With the setting **off** (the default): that suffix is stripped — and a
+  stale md5-hash artifact (`Terax (77efdf)`) is stripped too — leaving the
+  plain app name. Any other parenthetical is the app's own and is never
+  touched (`Fake App (Beta)` stays), and a suffix that matches neither the
+  entry's `X-AppImage-Version` nor the hash shape is never rewritten.
+- An entry that states no version never gains a suffix — there is no
+  version to show.
+
+Only the `Name` key is touched: every other field is preserved verbatim,
+`apps.ini` records are never written, and the AppImage file itself is never
+touched. Entries outside the managed folder are invisible to the listing,
+so they are never rewritten. An entry already matching is left byte-identical.
+
+Exit 0 in every case — an unreadable entry is logged and skipped, like the
+listing, and never fails the caller (no `--yes` and no interactive prompt;
+`--json` simply changes the document shape, exactly like `--verify-menu-entries`).
+
+Exit code 2, error document — an unknown option.
+
+JSON document (`--json`):
+
+```json
+{
+  "schema_version": 1,
+  "result": "refreshed",
+  "include_version_in_menu": true,
+  "refreshed": [{"path": "/home/user/.local/share/applications/demo.desktop", "name": "Demo App (1.2.3)"}],
+  "unchanged": 2
+}
+```
+
+`result` is `refreshed` when at least one entry's `Name` changed, else
+`unchanged`. Plain text prints one line: `Refreshed N menu entries to match
+the version setting.` (or `Refreshed 1 menu entry ...`), or
+`Menu entries already match the version setting.`
+
+The settings card calls this verb when the version setting changes, so the
+desktop menus follow the toggle immediately instead of waiting for the
+next install or update.
 
 ### `--list-updates [--json]`
 
@@ -612,7 +686,7 @@ Real example output (success) — the `duplicates` key (see *Duplicate menu-
 entry scan*) is **additive** and present on every mutation document:
 
 ```json
-{"schema_version": 1, "result": "updated", "message": "/home/user/Applications/neovim.appimage was updated successfully", "app": {"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": null, "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}, "downloaded_bytes": 10996237, "duplicates": {"result": "clean", "checked": 2, "skipped": [], "duplicates": []}}
+{"schema_version": 1, "result": "updated", "message": "/home/user/Applications/neovim.appimage was updated successfully", "app": {"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": null, "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}, "downloaded_bytes": 10996237, "duplicates": {"result": "clean", "checked": 2, "skipped": [], "duplicates": [], "outside_managed_folder": []}}
 ```
 
 Real example output (up-to-date):
@@ -712,7 +786,7 @@ refresh at least every 2 s (`JOB_HEARTBEAT_INTERVAL_SECONDS`).
 | `status` | string or null | Terminal result: `updated` / `up-to-date` / `skipped-running` / `error`; `null` while running |
 | `new_version` | string or null | Installed release (`updated` jobs) |
 | `error` | string or null | Error text (`error` jobs); the traceback tail goes to the log, never into the document |
-| `duplicates` | object or absent | **Additive** duplicate menu-entry scan document (see *Duplicate menu-entry scan*) — written on the terminal `done` document whenever the scan ran for this job (a clean scan is the truthy `result: "clean"` document and is written; the key is absent only when the scan itself could not run — an unreadable applications directory). Written alongside `force_quit`; absent on `error` documents and every other document. Read-side, a document without the key reports a null verdict |
+| `duplicates` | object or absent | **Additive** duplicate menu-entry scan document (see *Duplicate menu-entry scan*) — written on the terminal `done` document whenever the scan ran for this job — with its additive `outside_managed_folder` list (a clean scan is the truthy `result: "clean"` document and is written; the key is absent only when the scan itself could not run — an unreadable applications directory). Written alongside `force_quit`; absent on `error` documents and every other document. Read-side, a document without the key reports a null verdict |
 | `force_quit` | object or absent | **Additive** record of the running-app grant: `{"count": n, "sigkill": bool}` — how many processes this job signalled and whether any needed `SIGKILL`. Present **only** when the job actually closed something (`--kill-running`, or the consented question); absent in every other document, including a granted job that found nothing to close **and every `up-to-date` document** (nothing was applied, so no close can be claimed — the finishing writer drops a stale record). `count` is the whole job's: the processes signalled by the job-start quit plus those the pre-replace re-check had to close, i.e. every pid that got a `SIGTERM`/`SIGKILL`, not just the ones still alive at the end. The record is written on **terminal `error` documents too** — a job that closed the app and then failed is exactly the case where the user needs to know. The field never changes `status`, `phase` or `schema_version`, and the CLI's `--json` result does not carry it; when it is present the panel's banner appends its closed-app clause (`Model.js` `jobDoneBanner` for `updated`, `jobErrorBanner` for `error`), and a `sigkill: true` picks the force-quit wording over the plain close wording |
 
 **Liveness rule:** a job is **ACTIVE** if and only if its phase is
@@ -1068,7 +1142,7 @@ Current settings (defaults merged with `settings.json`).
 Real example output:
 
 ```json
-{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 1500, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "include_version_in_menu": false, "update_check_enabled": true, "update_check_interval_minutes": 1500, "update_check_delay_minutes": 5}}
 ```
 
 Plain text: one `key: value` line per setting.
@@ -1076,7 +1150,8 @@ Plain text: one `key: value` line per setting.
 ### `--set-setting <key>=<value> [--json]`
 
 Changes exactly one setting. Unknown key or invalid value → exit 2.
-Validation: booleans accept `1/true/yes/on` and `0/false/no/off`;
+Validation: booleans accept `1/true/yes/on` and `0/false/no/off`
+(`update_check_enabled`, `include_version_in_menu`);
 `update_check_interval_minutes` is an integer ≥ **15**
 (`MIN_UPDATE_CHECK_INTERVAL`); `update_check_delay_minutes` is an integer
 ≥ 0; `appimages_default_folder` must be non-empty and start with `/` or `~`
@@ -1085,7 +1160,7 @@ Validation: booleans accept `1/true/yes/on` and `0/false/no/off`;
 Real example output:
 
 ```json
-{"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/Applications", "include_version_in_menu": false, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
 ```
 
 ### `--remove-duplicate <target> --yes --json` (success)
@@ -1105,13 +1180,14 @@ Both are `false` for a user entry.
 ### `--clean-menu --yes --json` (success)
 
 ```json
-{"schema_version": 1, "result": "cleaned", "message": "Removed 2 menu entries.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "plugin", "reason": "duplicate-keeper"}], "skipped": [], "failed": [], "duplicates": {"result": "duplicates", "checked": 4, "skipped": [], "duplicates": [{"reason": "same-name", "name": "<display name>", "execTarget": "<abs .appimage path>", "entries": [{"path": "<abs .desktop path>", "name": "<display name>", "execTarget": "<abs .appimage path>", "kind": "plugin"}]}]}}
+{"schema_version": 1, "result": "cleaned", "message": "Removed 2 menu entries.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "plugin", "reason": "duplicate-keeper"}], "skipped": [], "failed": [], "duplicates": {"result": "duplicates", "checked": 4, "skipped": [], "duplicates": [{"reason": "same-name", "name": "<display name>", "execTarget": "<abs .appimage path>", "entries": [{"path": "<abs .desktop path>", "name": "<display name>", "execTarget": "<abs .appimage path>", "kind": "plugin"}]}], "outside_managed_folder": []}}
 ```
 
-`reason` on a removed entry is `stale` (its resolved target is gone) or
-`duplicate` (it is not the group's keeper); `kept` lists the keeper the
-group keeps with `reason: "duplicate-keeper"`. `duplicates` is the
-fresh scan the mutation rides (never raises); a failed run additionally
+`reason` on a removed entry is `stale` (its resolved target is gone),
+`duplicate` (it is not the group's keeper) or `outside-managed-folder`
+(its resolved target lives outside the managed folder); `kept` lists the
+keeper the group keeps with `reason: "duplicate-keeper"`. `duplicates` is
+the fresh scan the mutation rides (never raises); a failed run additionally
 carries `failed` with the same per-entry shape and an `error` message.
 
 ### `--first-run-integrate [--json]`
@@ -1306,7 +1382,7 @@ No arguments prints usage and exits **2**.
 
 | Key | Type | Notes |
 |---|---|---|
-| `name` | string | Display name from the desktop entry (keep-both entries carry a ` (<version>)` suffix, added only when the image really reports a version) |
+| `name` | string | Display name from the desktop entry (keep-both entries carry a ` (<version>)` suffix, added only when the image really reports a version and `include_version_in_menu` is on) |
 | `path` | string | Absolute path of the managed AppImage |
 | `desktop_id` | string or null | Basename of the `.desktop` file |
 | `current_version` | string or null | `X-AppImage-Version` from the desktop entry — **the only version source**: an image that ships none reports `null`. GearLever's md5-prefix fallback is gone, so a hash is never presented as a version (v0.9.3; it used to reach the desktop `Name` as `Terax (77efdf)`) |
@@ -1429,7 +1505,7 @@ of the additive `duplicates` key on every mutation document, and the full
 output of `--verify-menu-entries --json`:
 
 ```json
-{"schema_version": 1, "result": "clean" | "duplicates", "checked": <int>, "skipped": [{"path": "<abs>", "error": "<message>"}], "duplicates": [{"reason": "same-name" | "same-target" | "same-name+same-target" | "mixed", "name": "<display name>" | "", "execTarget": "<resolved .appimage path>" | "", "entries": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}]}
+{"schema_version": 1, "result": "clean" | "duplicates", "checked": <int>, "skipped": [{"path": "<abs>", "error": "<message>"}], "duplicates": [{"reason": "same-name" | "same-target" | "same-name+same-target" | "mixed", "name": "<display name>" | "", "execTarget": "<resolved .appimage path>" | "", "entries": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}], "outside_managed_folder": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}
 ```
 
 - `checked` — readable AppImage-derived entries considered.
@@ -1441,6 +1517,13 @@ output of `--verify-menu-entries --json`:
   `entries` (sorted by path). Every entry carries its `path`, `name`,
   `execTarget` and `kind` (`plugin` = carried an `X-AppImage-Name` marker or
   the plugin's `main.py` path; otherwise `user`).
+- `outside_managed_folder` — an empty list on a clean scan. Each entry is an
+  AppImage-derived entry whose resolved `.appimage` target lives outside the
+  managed folder (`appimages_default_folder`); the entry shape is identical
+  to a group entry's, and the entry may also appear in a duplicate group.
+  An entry whose target cannot be resolved is never listed here —
+  containment must be proven, never guessed. The verdict is `duplicates`
+  whenever either list is non-empty.
 
 ### Error documents (any command with `--json`, exit code != 0)
 
@@ -1489,8 +1572,7 @@ it can be overridden with `appimages_default_folder` in `settings.json`
 | Key | Default | Meaning |
 |---|---|---|
 | `appimages_default_folder` | `"~/Applications"` | Managed folder |
-| `manage_files_outside_default_folder` | `true` | List apps whose AppImage lives outside the managed folder |
-| `move_appimage_on_integration` | `true` | Delete the original file after integrating |
+| `include_version_in_menu` | `false` | Show the app version in the desktop menu entry's `Name` (`--refresh-menu-names` rewrites installed entries when this changes) |
 | `update_check_enabled` | `true` | Master switch for the background update check (the service should not call `--fetch-updates` when false) |
 | `update_check_interval_minutes` | `1500` | How often the service checks (minimum 15) |
 | `update_check_delay_minutes` | `5` | Delay before the first check after startup |
@@ -1533,7 +1615,7 @@ Generated entries look like (real output for the neovim AppImage):
 
 ```ini
 [Desktop Entry]
-Name=Neovim (v0.11.3)
+Name=Neovim
 ...
 TryExec=/home/user/Applications/neovim.appimage
 Exec=env DESKTOPINTEGRATION=1 /usr/bin/python3 /path/to/plugin/backend/main.py --exec-with-scale /home/user/Applications/neovim.appimage %F
@@ -1543,10 +1625,14 @@ X-AppImage-Name=Neovim
 ```
 
 - The `Name` suffix exists so the *launcher* shows the version next to the
-  app; it is written only when `X-AppImage-Version` is present. **No md5
-  hash is ever substituted for a missing version** (v0.9.3): the panel
-  strips a trailing ` (<version>)` from a row's title because the row's
-  identity line already prints the version.
+  app. It is written only when `include_version_in_menu` is enabled **and**
+  `X-AppImage-Version` is present; off by default, the entry's `Name` is the
+  plain app name. The suffix is added by the install plan, and
+  `--refresh-menu-names` rewrites every installed entry's `Name` whenever
+  the setting is toggled (by the settings card), so the menu always follows
+  the current setting. **No md5 hash is ever substituted for a missing
+  version** (v0.9.3): the panel strips a trailing ` (<version>)` from a row's
+  title because the row's identity line already prints the version.
 
 - `Exec` launches through the **scale-aware entry point** (ticket #34):
   `<python> <backend>/main.py --exec-with-scale <image>`, so a launcher

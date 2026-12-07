@@ -161,6 +161,7 @@ python3 backend/main.py --remove <desktop-id> --yes --json
 python3 backend/main.py --verify-menu-entries --json
 python3 backend/main.py --remove-duplicate <target> --yes --json
 python3 backend/main.py --clean-menu --yes --json
+python3 backend/main.py --refresh-menu-names --json
 python3 backend/main.py --list-updates --json
 python3 backend/main.py --update <desktop-id> --yes --json
 python3 backend/main.py --update <desktop-id> --yes --json --async
@@ -339,8 +340,12 @@ is preferred.
 Per-app sources live in
 `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` (GearLever-
 compatible INI); global settings in `…/settings.json` —
-`update_check_enabled`, `update_check_interval_minutes` (minimum 15) and
-`update_check_delay_minutes`, all writable via `--set-setting`.
+`appimages_default_folder`, `include_version_in_menu`, `update_check_enabled`,
+`update_check_interval_minutes` (minimum 15) and
+`update_check_delay_minutes`, all writable via `--set-setting`. Toggling
+`include_version_in_menu` rewrites every installed menu entry's `Name`
+(the ` (<version>)` suffix follows the setting), through
+`--refresh-menu-names`.
 
 ### Updating
 

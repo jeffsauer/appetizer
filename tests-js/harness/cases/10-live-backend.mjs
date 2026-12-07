@@ -95,6 +95,40 @@ export function run() {
       (Model.setItems(liveList.items, liveList.runtime),
         ["present", "missing", "unknown"].indexOf(Model.state.runtime.fuse2) !== -1))
 
+    // the version-suffix refresh: toggling the setting rewrites every
+    // installed entry's Name, and toggling back strips the suffix again
+    const entryName = (id) => {
+      const text = readFileSync(join(dataHome, "applications", id), "utf8")
+      const m = /^Name=(.*)$/m.exec(text)
+      return m ? m[1] : ""
+    }
+    check("settings toggle on runs",
+      runBackend(["--set-setting", "include_version_in_menu=true", "--json"]).status === 0,
+      "")
+    const onRefresh = runBackend(["--refresh-menu-names", "--json"])
+    check("refresh after toggle on exits 0", onRefresh.status === 0, onRefresh.stderr)
+    const onDoc = Backend.parseJson(onRefresh.stdout)
+    check("refresh after toggle on reports refreshed",
+      !!onDoc && onDoc.result === "refreshed" && onDoc.include_version_in_menu === true,
+      JSON.stringify(onDoc))
+    check("suffixed entry carries the version",
+      entryName("plain.desktop") === "plain (1.0)", JSON.stringify(entryName("plain.desktop")))
+    check("version suffixed entry is re-read as changed",
+      !!onDoc && onDoc.refreshed && onDoc.refreshed.length === 2,
+      JSON.stringify(onDoc && onDoc.refreshed))
+
+    check("settings toggle back off runs",
+      runBackend(["--set-setting", "include_version_in_menu=false", "--json"]).status === 0,
+      "")
+    const offRefresh = runBackend(["--refresh-menu-names", "--json"])
+    check("refresh after toggle off exits 0", offRefresh.status === 0, offRefresh.stderr)
+    const offDoc = Backend.parseJson(offRefresh.stdout)
+    check("refresh after toggle off reports stripped",
+      !!offDoc && offDoc.result === "refreshed" && offDoc.include_version_in_menu === false,
+      JSON.stringify(offDoc))
+    check("stripped entry is plain again",
+      entryName("plain.desktop") === "plain", JSON.stringify(entryName("plain.desktop")))
+
     // the stale record: no crash, and it is REPORTED, not silently dropped
     check("stale record does not crash the listing", listRun.status === 0)
     check("stale record is not listed as installed",

@@ -2,9 +2,9 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// Settings card: file-management settings (folder, containment and move
-// policy) plus the update-check cadence. Pure view: the working-copy state,
-// the --set-setting save chain and the store re-read stay in Panel.qml.
+// Settings card: the AppImage folder, the desktop-menu version toggle and
+// the update-check cadence. Pure view: the working-copy state, the
+// --set-setting save chain and the store re-read stay in Panel.qml.
 //
 // The cadence number fields stay Loader-gated on the card's visibility: the
 // inner SpinBox TextInput exists only while the card is open, and its field
@@ -23,8 +23,7 @@ BorderSurface {
   property int editInterval: 15
   property int editDelay: 0
   property string editFolder: ""
-  property bool editManageOutside: true
-  property bool editMoveOnIntegration: true
+  property bool editIncludeVersion: false
   property var strings
   property color foreground
   property color dim
@@ -33,12 +32,10 @@ BorderSurface {
 
   // The enable toggle flipped (the panel flips its working copy).
   signal enableToggled()
-  // The move-into-folder toggle flipped.
-  signal moveOnIntegrateToggled()
-  // The manage-outside-folder toggle flipped.
-  signal manageOutsideToggled()
   // The folder field was edited (the panel keeps the raw text).
   signal folderEdited(string value)
+  // The desktop-menu version toggle flipped.
+  signal includeVersionToggled()
   // The cadence number fields were moved (the card never mutates the
   // panel's working copies itself — Panel owns them).
   signal intervalEdited(int value)
@@ -117,72 +114,32 @@ BorderSurface {
       width: parent.width
     }
 
+    // The desktop-menu display rule: whether the menu entry's Name carries
+    // the app's version (the launcher shows whatever Name the backend
+    // writes; the panel row prints the version itself regardless).
     Row {
       width: parent.width
       spacing: Style.spacing.sm
 
       Text {
-        text: settingsCard.strings.moveOnIntegrateLabel
+        text: settingsCard.strings.includeVersionLabel
         color: settingsCard.foreground
         font.family: settingsCard.fontFamily
         font.pixelSize: Style.font.bodySmall
         elide: Text.ElideRight
-        width: parent.width - moveToggle.width - Style.spacing.sm
+        width: parent.width - versionToggle.width - Style.spacing.sm
         anchors.verticalCenter: parent.verticalCenter
       }
 
       ToggleSwitch {
-        id: moveToggle
-        checked: settingsCard.editMoveOnIntegration
+        id: versionToggle
+        checked: settingsCard.editIncludeVersion
         foreground: settingsCard.foreground
         accent: Color.accent
         enabled: !settingsCard.settingsBusy
         anchors.verticalCenter: parent.verticalCenter
-        onToggled: settingsCard.moveOnIntegrateToggled()
+        onToggled: settingsCard.includeVersionToggled()
       }
-    }
-
-    Text {
-      text: settingsCard.strings.settingsMoveHint
-      color: settingsCard.dim
-      font.family: settingsCard.fontFamily
-      font.pixelSize: Style.font.caption
-      wrapMode: Text.WordWrap
-      width: parent.width
-    }
-
-    Row {
-      width: parent.width
-      spacing: Style.spacing.sm
-
-      Text {
-        text: settingsCard.strings.manageOutsideLabel
-        color: settingsCard.foreground
-        font.family: settingsCard.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        elide: Text.ElideRight
-        width: parent.width - outsideToggle.width - Style.spacing.sm
-        anchors.verticalCenter: parent.verticalCenter
-      }
-
-      ToggleSwitch {
-        id: outsideToggle
-        checked: settingsCard.editManageOutside
-        foreground: settingsCard.foreground
-        accent: Color.accent
-        enabled: !settingsCard.settingsBusy
-        anchors.verticalCenter: parent.verticalCenter
-        onToggled: settingsCard.manageOutsideToggled()
-      }
-    }
-
-    Text {
-      text: settingsCard.strings.settingsOutsideHint
-      color: settingsCard.dim
-      font.family: settingsCard.fontFamily
-      font.pixelSize: Style.font.caption
-      wrapMode: Text.WordWrap
-      width: parent.width
     }
 
     // ---- update-check cadence ---------------------------------------

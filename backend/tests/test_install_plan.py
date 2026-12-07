@@ -167,7 +167,7 @@ class PlanOnlyTests(InstallPlanTestCase):
                          '--flag %F')
         self.assertEqual(plan.app_config['launch_backend_dir'],
                          constants.backend_dir())
-        self.assertIn(b'Name=Demo App (1.2.3)\n', plan.desktop_content)
+        self.assertIn(b'Name=Demo App\n', plan.desktop_content)
 
 
 class SuccessfulInstallTests(InstallPlanTestCase):
@@ -190,7 +190,7 @@ class SuccessfulInstallTests(InstallPlanTestCase):
         with open(desktop) as f:
             self.assertEqual(f.read(), (
                 '[Desktop Entry]\n'
-                'Name=Demo App (1.2.3)\n'
+                'Name=Demo App\n'
                 # the scale-aware entry point (ticket #34): the launch
                 # goes through <python> <backend>/main.py
                 # --exec-with-scale <image>, the image's own arguments
@@ -206,7 +206,8 @@ class SuccessfulInstallTests(InstallPlanTestCase):
                 'X-AppImage-Version=1.2.3\n'
                 'X-AppImage-Name=Demo App\n'))
 
-        # the source was moved away (GearLever move-on-integration)
+        # the source was deleted after the copy landed: integrations
+        # always move the file into the managed folder
         self.assertFalse(os.path.exists(self.source))
 
         config = Config.get_app_config(el)
@@ -407,6 +408,45 @@ class BeforeReplaceOrderingTests(InstallPlanTestCase):
         self.assertFalse(os.path.exists(Config.path()))
 
 
+class IncludeVersionInMenuTests(InstallPlanTestCase):
+    """The desktop-menu version suffix follows the include_version_in_menu
+    setting: off by default, on when the user asks for the version in the
+    menu entry's Name."""
+
+    def _write_settings(self, flag):
+        import json
+        import os
+        config_dir = os.path.join(self.config_home,
+                                  'io.github.jeffsauer.appimage-bar-widget')
+        os.makedirs(config_dir, exist_ok=True)
+        with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
+            json.dump({'include_version_in_menu': flag}, f)
+
+    def test_default_leaves_the_plain_name(self):
+        el = self.element()
+
+        plan = self.provider.plan_install(el)
+
+        self.assertIn(b'Name=Demo App\n', plan.desktop_content)
+        self.assertNotIn(b'Name=Demo App (1.2.3)\n', plan.desktop_content)
+
+    def test_on_writes_the_suffix_into_the_desktop_entry(self):
+        self._write_settings(True)
+        el = self.element()
+
+        plan = self.provider.plan_install(el)
+
+        self.assertIn(b'Name=Demo App (1.2.3)\n', plan.desktop_content)
+
+    def test_on_writes_the_suffix_for_an_in_place_install(self):
+        self._write_settings(True)
+        el = self.element()
+
+        plan = self.provider.plan_install(el, in_place=True)
+
+        self.assertIn(b'Name=Demo App (1.2.3)\n', plan.desktop_content)
+
+
 class InPlaceInstallTests(InstallPlanTestCase):
     """In-place integration (the first-run scan): the file keeps its own
     path and bytes. Only the .desktop entry, the icon and the apps.ini
@@ -499,7 +539,7 @@ class InPlaceInstallTests(InstallPlanTestCase):
             self.assertEqual(f.read(), PNG)
         with open(desktop) as f:
             content = f.read()
-        self.assertIn('Name=Demo App (1.2.3)\n', content)
+        self.assertIn('Name=Demo App\n', content)
         # the desktop entry points at the file where it still lives
         self.assertIn(f'TryExec={self.source}', content)
         self.assertIn(f'--exec-with-scale {self.source}', content)
