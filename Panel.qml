@@ -1171,12 +1171,13 @@ Panel {
       anchors.centerIn: parent
       // Pinned the window sizes to the card, so the cap must fall back to
       // the screen; unpinned the window fills the screen and sizes as before.
-      // The card is at least the fixed base width but never narrower than
-      // the toolbar row's natural content width: the last toolbar icon
-      // must never clip past the card's edge, whatever the theme font or
-      // scale is (measured ~425px on a 12px monospace, wider on denser
-      // themes).
-      width: Math.min(Math.max(Style.space(440), cardHeader.naturalWidth), root.pinned
+      // The card is never narrower than the toolbar row's natural content
+      // width plus 10% breathing room — the last toolbar icon must never sit
+      // flush against the card's edge, whatever the theme font or scale is
+      // (measured ~425px on a 12px monospace, wider on denser themes).
+      // The fixed 440 floor keeps the narrowest layout from shrinking below
+      // its tested width.
+      width: Math.min(Math.max(Style.space(440), cardHeader.naturalWidth * 1.1), root.pinned
         ? (window.screen ? window.screen.width : 1920) - Style.gapsOut * 2
         : window.width - Style.gapsOut * 2)
       height: Math.min(
