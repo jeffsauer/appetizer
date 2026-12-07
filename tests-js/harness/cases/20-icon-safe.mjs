@@ -56,6 +56,34 @@ export function run() {
     based.iconBase === "/x/.icons/icon" && based.iconSafe.png === true,
     JSON.stringify({ base: based.iconBase, safe: based.iconSafe }))
 
+  // The stem is the .desktop entry's basename (the desktop id), not the
+  // AppImage file's name — a first-run in-place file keeps its own name
+  // while its .desktop and icon are written under the embedded-name stem.
+  const firstRun = Model.parseListJson(JSON.stringify({
+    schema_version: 1,
+    installed: [{
+      name: "X", desktop_id: "my_app.desktop",
+      path: "/x/MyApp-1.4.2.AppImage", current_version: "1.0",
+      running: false, running_pids: 0, exec_arguments: ""
+    }]
+  })).items[0]
+  check("the icon stem is the desktop id, not the file basename",
+    firstRun.iconBase === "/x/.icons/my_app",
+    JSON.stringify(firstRun.iconBase))
+
+  // Old backend (no desktop_id): the path-basename rule is kept — its
+  // gate also used it, and it emits no verdict anyway.
+  const oldBackend = Model.parseListJson(JSON.stringify({
+    schema_version: 1,
+    installed: [{
+      name: "X", path: "/x/old.appimage",
+      current_version: "1.0", running: false, running_pids: 0, exec_arguments: ""
+    }]
+  })).items[0]
+  check("no desktop_id falls back to the path-basename stem",
+    oldBackend.iconBase === "/x/.icons/old",
+    JSON.stringify(oldBackend.iconBase))
+
   // ---- pin: the enforcing expression in AppRow.qml --------------------
   // Both failures below must FAIL the case (test_security_coverage.py
   // reads this file, so the pin itself is CI-covered).

@@ -136,7 +136,8 @@ def _make_app_json(el, manager=None, running=None, probe=None,
         'pending_installable': _update_state_installable(pending),
         # additive: the display gate, a per-candidate verdict dict
         # (`{"png": bool, "svg": bool}`, one key per existing
-        # `.icons/<base>.<ext>` candidate) from
+        # `.icons/<stem>.<ext>` candidate — the stem is the .desktop
+        # entry's basename) from
         # janitor.verify_retained_icon against the persisted registry. The
         # row may load ONLY candidates whose own verdict is true; a
         # non-dict or empty dict reports `null`, and the panel shows its

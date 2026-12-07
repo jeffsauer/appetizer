@@ -483,6 +483,38 @@ class IconSafeCliTests(InProcessCliMixin, FakeXDGTestCase):
             self.assertEqual(self._list()['icon_safe'],
                              {'png': True, 'svg': True})
 
+    def test_icon_stem_is_the_desktop_id_not_the_file_basename(self):
+        # A first-run-style file: the .desktop and the icon are written
+        # under the embedded-name stem while the file keeps its own name.
+        # The gate must probe the desktop-id stem — a path-basename probe
+        # finds nothing for exactly the apps the first-run sweep integrates.
+        # The .icons fixture's hostile stub is replaced by a valid png at
+        # the .desktop's stem (fakeapp); a hostile bomb at the file-basename
+        # stem (nvim) proves the gate never touches it.
+        valid = os.path.join(self.icons_dir, 'fakeapp.png')
+        self._write_icon(build_png(8, 8))
+        new_appimage = os.path.join(self.managed_dir, 'nvim.appimage')
+        os.rename(self.appimage, new_appimage)
+        desktop = os.path.join(self.applications_dir, 'fakeapp.desktop')
+        with open(desktop) as f:
+            text = f.read()
+        with open(desktop, 'w') as f:
+            f.write(text.replace(self.appimage, new_appimage))
+        bogus = os.path.join(self.icons_dir, 'nvim.png')
+        bogus_bytes = build_png(60000, 60000, idat=zlib.compress(b''))
+        Path(bogus).write_bytes(bogus_bytes)
+        self._throttle_sweep()
+
+        app = self._list()
+
+        # the gate probed the desktop-id stem and proved its png; the
+        # basename-stem bomb was never judged — neither rewritten nor deleted
+        self.assertEqual(app['icon_safe'], {'png': True})
+        with open(bogus, 'rb') as f:
+            self.assertEqual(f.read(), bogus_bytes)
+        with open(valid, 'rb') as f:
+            self.assertEqual(chunk_types(f.read()), [b'IHDR', b'IDAT', b'IEND'])
+
     def test_a_clean_poll_writes_no_registry_save(self):
         # the registry write must not run on every 10 s poll: once every
         # candidate carries a current verdict, the listing persists

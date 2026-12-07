@@ -63,10 +63,11 @@ app whose check failed keeps its last known verdict (issue #43's rule).
 
 **Icon display gate (additive `icon_safe`, tickets #62/#63).** Each app
 object also carries `icon_safe: {"png": bool, "svg": bool} | null`: one
-key per EXISTING candidate (`<managed>/.icons/<basename-without-
-extension>.png`, then `.svg` — a candidate that does not exist gets no
-key), true only when the CURRENT sanitiser (`icon.sanitize_icon`,
-`SANITIZER_VERSION`) proved that exact file — via the persisted per-file
+key per EXISTING candidate (`<managed>/.icons/<stem>.png`, then `.svg` —
+`<stem>` is the `.desktop` entry's basename without extension, the
+desktop id, NOT the AppImage file's name — a candidate that does not
+exist gets no key), true only when the CURRENT sanitiser
+(`icon.sanitize_icon`, `SANITIZER_VERSION`) proved that exact file — via the persisted per-file
 verdict registry (`sanitized-icons.json`, see *Filesystem layout*) or a
 fresh verification that may rewrite the file. Per-candidate since #63:
 a .png that is verdict-safe but fails to DECODE makes the row's `Image`
@@ -77,7 +78,7 @@ reports `null`. The listing is the proof, and it never relaxes the sweep:
 a file that cannot be sanitised reports `false` for its key and stays on
 disk (deletion belongs to the sweep). **The panel row renders its built-in
 glyph unless the candidate's own verdict is exactly true** — the row's
-decoder never opens `.icons/<base>.{png,svg}` unproved (not during a
+decoder never opens `.icons/<stem>.{png,svg}` unproved (not during a
 throttle window, not after an interrupted sweep, not past the sweep's
 file cap, not after a failed atomic rewrite). **Accepted residual:** the
 LAUNCHER grid decodes the same file through the `.desktop` entry's `Icon=`
@@ -1317,7 +1318,7 @@ No arguments prints usage and exits **2**.
 | `pending_update` | boolean | True when the plugin's durable check record holds an entry for this app — the last successful check found a newer release. Read from that record (never recomputed by a listing), so it survives the 10 s listing poll and a shell restart; `false` when there is no entry (no check has run, or the last check found the app up to date) |
 | `pending_version` | string or null | The release version that check found; `null` when there is no record, or when the source named no version (a plain-URL/zsync source). A pending release can therefore be reported without a version |
 | `pending_installable` | boolean or null | Whether that pending release could be installed (`true` / `false`); `null` when there is no record — including a legacy plain-signature entry written before this version. A verdict here never promises the fetch will succeed: the strict policy still decides at install time |
-| `icon_safe` | object \| null | The display gate (tickets #62/#63): `{"png": bool, "svg": bool}`, one key per existing `.icons/<base>.<ext>` candidate — true only when the current sanitiser proved that exact file; `null` when no icon file exists (see `--list-installed`). The panel loads only the candidates whose own verdict is true and shows its built-in glyph otherwise — the shell never opens an unproved icon file |
+| `icon_safe` | object \| null | The display gate (tickets #62/#63): `{"png": bool, "svg": bool}`, one key per existing `.icons/<stem>.<ext>` candidate (`<stem>` = the `.desktop` entry's basename, the desktop id — not the AppImage file name) — true only when the current sanitiser proved that exact file; `null` when no icon file exists (see `--list-installed`). The panel loads only the candidates whose own verdict is true and shows its built-in glyph otherwise — the shell never opens an unproved icon file |
 | `embedded_source` | boolean | True when the source comes from the AppImage's embedded `.upd_info` string (false for custom configs and for no source) |
 | `running` | boolean | True when the AppImage is currently running. Computed by **one rule shared with `running_pids`** (`utils._running_by_ps` → `procs.pids_for`'s `parent` list, plus the `fuse.*` mount signal for the runtime that has no attributable exe): a process whose `/proc/<pid>/exe` is the AppImage path (compared through `os.path.realpath`, so a symlinked install directory matches either way round), or a `fuse.*` mount in `/proc/mounts` attributed to it (matched on the mount source's basename — see Process identity under Security model). Because the mount signal can outlive the processes, `running: true` with `running_pids: 0` is possible: the mount is still there, no process of ours is |
 | `running_pids` | int | How many processes belong to this AppImage: the runtime parent (its `exe` is the AppImage path) **plus** the helpers running out of the `fuse.*` mount attributed to it — the set `--kill-running` would close (`procs.pids_for`). `0` when the app is not running (a non-running row is never scanned) and `0` when the count cannot be determined (a failed scan is a warning, never an error, and never flips `running`). **Display-only**: the panel's prompt names it; no command reads it back. A listing builds one process table (and one `/proc/mounts` read) and reuses it for every running row, because the panel polls the listing every 10 s |
@@ -1465,7 +1466,7 @@ meaning, so readers that ignore unknown keys are unaffected
 | `$XDG_DATA_HOME/applications` (default `~/.local/share/applications`) | Generated `.desktop` entries |
 | `$XDG_DATA_HOME/Trash/{files,info}` | FreeDesktop trash used by `--remove` |
 | `~/Applications` (managed folder) | Integrated AppImages |
-| `~/Applications/.icons` | Extracted icons (referenced by absolute path in the desktop entry) |
+| `~/Applications/.icons` | Extracted icons (`<desktop-id-stem>.<ext>`, referenced by absolute path in the desktop entry — the stem is the `.desktop` entry's basename, not the AppImage file's name) |
 | `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/settings.json` | User settings |
 | `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` | Per-app metadata (`[app.<md5>]`) and update sources (`[app.<md5>.update_manager]`, `manager` + config keys, booleans stored as `true`/`false`), INI format compatible with GearLever |
 | `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/updates-state.json` | Per-app pending-update record (desktop id falls back to the AppImage basename), one entry per app: `{"signature": "<available_version>|<download_size>", "installable": true \| false \| null, "path": "<absolute AppImage path>", "version": "<release version the source named, "" when it names none>"}`. An entry present means a pending release is known for that app; a legacy plain-signature entry is still read as pending, with no version and no verdict. Written by `--list-updates` and `--fetch-updates` (merged per app, never rebuilt wholesale) and retired by a successful `--update` |

@@ -159,9 +159,10 @@ def cmd_remove(args: list) -> int:
 
 
 # The icon display gate: the panel probes candidates in png-then-svg
-# order (lib/Model.js iconBaseFor derives `.icons/<basename-without-
-# extension>`), but a candidate that fails to DECODE makes the Image fall
-# through to the next one, so verifying only the first existing candidate
+# order (lib/Model.js iconBaseFor derives `.icons/<stem>` where the stem is
+# the .desktop entry's basename — the install's desktop id), but a candidate
+# that fails to DECODE makes the Image fall through to the next one, so
+# verifying only the first existing candidate
 # let an unproved .svg reach the shell's decoder. Each existing candidate
 # therefore carries its OWN verdict; a candidate without `true` is never
 # offered.
@@ -174,12 +175,19 @@ def _listing_icon_verdicts(el, reg: dict, icons_dir: str,
     EXISTING candidate. Every registry mutation appends to `dirty`, which
     the listing persists once after the loop. No icon file at all means
     {}. Never raises."""
-    stem = os.path.join(
-        icons_dir,
-        os.path.splitext(os.path.basename(el.file_path or ''))[0])
+    # The icon lives at `.icons/<stem>.<ext>` where the stem is the .desktop
+    # entry's basename (the desktop id) — NOT the AppImage file's name. An
+    # in-place first-run file keeps its own path (and its own name) while
+    # its .desktop and icon are written under the embedded-name stem, so a
+    # basename probe finds nothing for exactly the apps the first-run
+    # sweep integrates.
+    desktop = getattr(el, 'desktop_file_path', None) or ''
+    stem = os.path.splitext(os.path.basename(desktop))[0] if desktop else ''
+    if not stem:
+        return {}
     verdicts = {}
     for ext in _ICON_EXTENSIONS:
-        candidate = stem + ext
+        candidate = os.path.join(icons_dir, stem + ext)
         if os.path.exists(candidate):
             verdicts[ext[1:]] = janitor.verify_retained_icon(
                 candidate, reg, dirty)

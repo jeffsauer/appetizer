@@ -391,10 +391,10 @@ class InstallMixin:
             _atomic_write_bytes(plan.icon_bytes, plan.dest_icon_file, 0o644)
 
         # A previous icon of the same stem must not survive: the panel
-        # renders .icons/<stem>.png|svg by file name, so a stale file would
-        # keep being decoded even after an update whose new icon is
-        # refused, and a stale .png would win the png-first probe over a
-        # freshly installed .svg.
+        # renders .icons/<stem>.png|svg keyed on the .desktop entry's
+        # stem (the desktop id), so a stale file would keep being decoded
+        # even after an update whose new icon is refused, and a stale
+        # .png would win the png-first probe over a freshly installed .svg.
         icons_folder = os.path.join(appimages_destination_path, '.icons')
         keep_ext = (os.path.splitext(plan.dest_icon_file)[1]
                     if plan.dest_icon_file else None)
