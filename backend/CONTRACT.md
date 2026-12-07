@@ -1194,6 +1194,16 @@ ignored token.
   validated address (TLS still verifies the hostname), which removes the
   DNS-rebinding resolve/connect window. Redirects are followed manually
   (max 5 hops) and re-validated per hop.
+- **Optional GitHub authentication** — `api.github.com` requests carry a
+  bearer token **only when one is available**: the user's own
+  `GITHUB_TOKEN` / `GH_TOKEN` environment variables, then the `gh` CLI's
+  stored token (`gh auth token`, capped at 15 s). When no token is
+  available, requests stay anonymous (the public 60 requests/hour per
+  IP budget). The token is never logged, written to disk, or sent
+  anywhere else: not to download hosts, not to redirect targets, not to
+  any non-GitHub source. A token is sent only to `api.github.com` —
+  the one host it is authorized for — and a redirect to another host
+  strips it before the hop.
 - **Byte caps** — metadata responses are capped at 4 MiB, downloads at
   4 GiB; caps are enforced against Content-Length *and* the running body
   size mid-stream. A failed download never leaves a partial file behind.
@@ -1213,7 +1223,12 @@ ignored token.
     **required**; a missing or malformed digest refuses before any byte
     is downloaded. When the embedded `gh-releases-zsync` flow selected a
     `.zsync` twin, the control file's `SHA-1:` line is additionally
-    cross-checked.
+    cross-checked. A fetch that never determined the release (the
+    source could not be consulted, or the release holds no matching
+    asset) is refused with a distinct `could not determine the
+    release` error — never the unverifiable-digest message, which
+    would mislead the user into looking at digests of a release they
+    never reached.
   - *zsync static sources* — installable only through a `.zsync` control
     file with a `SHA-1:` line (the AppImageSpec's publisher-attested
     binding for the target artifact). SHA-1 rationale: the control file

@@ -66,9 +66,14 @@ misleading "python3 missing" hint.
 Security posture (v0.4.2, from a marketplace security review): all
 backend egress is https-only with an SSRF guard (public addresses only,
 DNS-rebinding-safe dialing, validated redirects), hard byte caps and
-absolute whole-operation deadlines on responses; downloaded updates are
-installed only after verification against a mandatory cryptographic
-digest (GitHub sha256 asset digest, zsync SHA-1 control-file line) —
+absolute whole-operation deadlines on responses. `api.github.com`
+requests carry a bearer token **only when one is available** (your own
+`GITHUB_TOKEN` / `GH_TOKEN`, or the token your `gh` CLI is already
+authenticated with) — the token is never logged or sent to any other
+host, and anonymous requests still work (60 requests/hour per IP).
+Downloaded updates are installed only after verification against a
+mandatory cryptographic digest (GitHub sha256 asset digest, zsync
+SHA-1 control-file line) —
 sources that expose no digest refuse to *update*, and the panel says so
 before you press the button (`verification` / `installable` per app, a
 `cannot verify` row state, no update badge or action); an AppImage

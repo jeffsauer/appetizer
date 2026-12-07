@@ -65,6 +65,31 @@ class PolicyTests(FakeXDGTestCase):
                 manager.fetch('/tmp', POLICY_STRICT)
         self.assertEqual(download.call_count, 0)
 
+    def test_a_source_that_could_not_be_consulted_says_so_not_the_digest(self):
+        # 'none' = no target at all: the check failed to reach the source
+        # or the release holds no match. The honest reason is the check
+        # itself — never "this source exposes no usable digest", which
+        # would send the user to look at digests of a release they never
+        # reached.
+        manager = _static('https://x/a.appimage')
+        with mock.patch.object(StaticFileUpdater, 'verification_method',
+                               return_value='none'):
+            with self.assertRaises(UpdateError) as caught:
+                manager.fetch('/tmp', POLICY_STRICT)
+        self.assertIn('could not determine the release',
+                      str(caught.exception))
+        self.assertNotIn('exposes no usable digest', str(caught.exception))
+
+    def test_a_source_with_no_digest_keeps_the_digest_refusal(self):
+        # 'size' = target found but digest missing/malformed: the
+        # pre-existing refusal names the real reason
+        manager = _static('https://x/a.appimage')
+        with mock.patch.object(StaticFileUpdater, 'verification_method',
+                               return_value='size'):
+            with self.assertRaises(UpdateError) as caught:
+                manager.fetch('/tmp', POLICY_STRICT)
+        self.assertIn('exposes no usable digest', str(caught.exception))
+
     def test_the_reduced_policy_downloads_a_plain_url(self):
         server = FixtureHTTPServer({'/f.appimage': (200, {}, MAGIC)})
         self.addCleanup(server.close)

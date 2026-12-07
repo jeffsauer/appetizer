@@ -607,5 +607,144 @@ class RedirectDrainSocketTests(unittest.TestCase):
         self.assertEqual(arm.call_count, fp.reads)
 
 
+class GitHubAuthTests(unittest.TestCase):
+    """Optional GitHub authentication: the token rides api.github.com only."""
+
+    def setUp(self):
+        net._gh_token_cache = None
+        self.addCleanup(self._clear_cache)
+
+    def _clear_cache(self):
+        net._gh_token_cache = None
+
+    def test_env_token_wins_over_gh_cli(self):
+        with mock.patch.dict(os.environ,
+                             {'GITHUB_TOKEN': 'env-token',
+                              'GH_TOKEN': 'gh2-token'}, clear=True):
+            with mock.patch.object(net, '_gh_cli_token',
+                                   return_value='cli-token') as cli:
+                self.assertEqual(net.github_token(), 'env-token')
+                cli.assert_not_called()
+
+    def test_gh_token_used_when_github_token_absent(self):
+        with mock.patch.dict(os.environ, {'GH_TOKEN': 'gh-token'}, clear=True):
+            self.assertEqual(net.github_token(), 'gh-token')
+
+    def test_gh_cli_used_when_env_absent(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(net, '_gh_cli_token',
+                                   return_value='cli-token') as cli:
+                self.assertEqual(net.github_token(), 'cli-token')
+                cli.assert_called_once_with()
+
+    def test_gh_cli_token_decodes_and_strips_output(self):
+        with mock.patch.object(
+                net, 'run_command',
+                return_value=mock.Mock(returncode=0,
+                                       stdout=b'  cli-token\n')):
+            self.assertEqual(net._gh_cli_token(), 'cli-token')
+
+    def test_gh_cli_failure_falls_back_to_anonymous(self):
+        # the CLI raising (missing / broken) must not propagate
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(
+                    net, 'run_command',
+                    side_effect=OSError('gh: not found')):
+                self.assertEqual(net.github_token(), '')
+
+    def test_gh_cli_unauthenticated_falls_back_to_anonymous(self):
+        # gh exits non-zero (no token stored) -> anonymous
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(
+                    net, 'run_command',
+                    return_value=mock.Mock(returncode=1, stdout=b'')):
+                self.assertEqual(net.github_token(), '')
+
+    def test_resolution_is_cached_per_process(self):
+        with mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'a'}, clear=True):
+            self.assertEqual(net.github_token(), 'a')
+            with mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'b'}, clear=True):
+                self.assertEqual(net.github_token(), 'a')
+
+    def test_no_token_is_cached_as_unavailable(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(
+                    net, 'run_command',
+                    return_value=mock.Mock(returncode=1, stdout=b'')):
+                self.assertEqual(net.github_token(), '')
+                self.assertIs(net._gh_token_cache, net._GH_TOKEN_UNAVAILABLE)
+
+    def test_gh_argv_never_carries_the_token(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(
+                    net, 'run_command',
+                    return_value=mock.Mock(returncode=1, stdout=b'')) as rc:
+                net.github_token()
+                self.assertEqual(rc.call_args[0][0], ['gh', 'auth', 'token'])
+
+    def test_authorization_header_sent_to_api_github_com_only(self):
+        with mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'secret-token'},
+                             clear=True):
+            with mock.patch.object(net, '_validate_url', lambda url: None), \
+                    mock.patch.object(net, '_opener') as opener:
+                opener.open = mock.Mock(return_value=mock.Mock())
+                net._open('https://api.github.com/repos/o/r/releases/latest')
+                request = opener.open.call_args[0][0]
+                self.assertEqual(request.get_header('Authorization'),
+                                 'Bearer secret-token')
+                net._open('https://assets.example.com/f.appimage')
+                request = opener.open.call_args[0][0]
+                self.assertIsNone(request.get_header('Authorization'))
+
+    def test_token_never_rides_a_plain_http_connection(self):
+        # The attachment condition is https AND api.github.com, not host
+        # alone: even under a seam that accepts http (the hermetic test
+        # seam), the token must never ride a plain-http request.
+        with mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'secret-token'},
+                             clear=True):
+            with mock.patch.object(net, '_validate_url', lambda url: None), \
+                    mock.patch.object(net, '_opener') as opener:
+                opener.open = mock.Mock(return_value=mock.Mock())
+                net._open('http://api.github.com/repos/o/r/releases/latest')
+                request = opener.open.call_args[0][0]
+                self.assertIsNone(request.get_header('Authorization'))
+
+    def test_authorization_absent_without_token(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(net, '_gh_cli_token', return_value=''):
+                with mock.patch.object(net, '_validate_url', lambda url: None), \
+                        mock.patch.object(net, '_opener') as opener:
+                    opener.open = mock.Mock(return_value=mock.Mock())
+                    net._open('https://api.github.com/repos/o/r/releases/latest')
+                    request = opener.open.call_args[0][0]
+                    self.assertIsNone(request.get_header('Authorization'))
+
+    def _redirect(self, newurl):
+        headers = email.message.Message()
+        headers['Location'] = newurl
+        req = urllib.request.Request(
+            'https://api.github.com/repos/o/r/releases/latest',
+            headers={'Authorization': 'Bearer secret-token'})
+        req.redirect_hops = 0
+        handler = net._ValidatingRedirectHandler()
+        with mock.patch.object(socket, 'getaddrinfo',
+                               return_value=_addr_info('93.184.216.34')):
+            return handler.redirect_request(
+                req, fp=None, code=302, msg='Found', headers=headers,
+                newurl=newurl)
+
+    def test_authorization_stripped_on_cross_host_redirect(self):
+        new = self._redirect('https://assets.example.com/f.AppImage')
+        self.assertIsNotNone(new)
+        self.assertIsNone(new.get_header('Authorization'))
+
+    def test_authorization_kept_on_same_host_redirect(self):
+        new = self._redirect(
+            'https://api.github.com/repos/o/r/releases/latest')
+        self.assertIsNotNone(new)
+        self.assertEqual(new.get_header('Authorization'),
+                         'Bearer secret-token')
+
+
 if __name__ == '__main__':
     unittest.main()

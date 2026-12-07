@@ -308,9 +308,19 @@ class UpdateManager():
         fetched; POLICY_REDUCED lets the publisher's own reduced path
         decide. Verification is never skipped where a digest exists."""
         check_policy(policy)
-        if self.verification_method() in DIGEST_METHODS:
+        method = self.verification_method()
+        if method in DIGEST_METHODS:
             return self.download(dest_dir, progress_cb)
         if policy == POLICY_STRICT:
+            if method == 'none':
+                # No target at all: the release could not be determined
+                # (the check failed to reach the source, or the release
+                # holds no match) — the honest reason is the check itself,
+                # never "this source exposes no usable digest".
+                raise UpdateError(f'{self.label}: could not determine the '
+                                  'release — the update source could not be '
+                                  'consulted or returned no matching release; '
+                                  'refusing to install an unverified artifact')
             raise UpdateError(f'{self.label}: this source exposes no usable '
                               'digest; refusing to install an unverified '
                               'artifact')

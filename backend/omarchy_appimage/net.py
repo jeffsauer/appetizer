@@ -32,11 +32,62 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from . import constants
+from .utils import run_command
 
 USER_AGENT = (f'{constants.APP_ID}/{constants.BACKEND_VERSION} '
               '(+https://github.com/jeffsauer/appimage-bar-widget)')
 
 DEFAULT_TIMEOUT = 20
+
+# ---- optional GitHub authentication --------------------------------------
+#
+# Anonymous requests to api.github.com are capped at 60 requests per hour
+# per IP. A single update-check round makes one request per installed app,
+# so a busy panel exhausts the budget with one check and every install or
+# update after it refuses (with a message that misleads). When a token is
+# available, requests to api.github.com carry it — the limit becomes
+# 5000/hour — and the token is never logged, written or sent anywhere else.
+#
+# Resolution order: the GITHUB_TOKEN / GH_TOKEN environment variables (the
+# user's own choice), then the `gh` CLI the user already has authenticated.
+# Resolved once per process and cached; any failure resolves to "no
+# token" (anonymous), never to an exception.
+_GH_HOST = 'api.github.com'
+_GH_TOKEN_UNAVAILABLE = object()
+_gh_token_cache = None
+
+
+def _gh_cli_token() -> str:
+    """The `gh` CLI's stored token, or '' when it is missing/unauthenticated."""
+    try:
+        result = run_command(['gh', 'auth', 'token'], check=False,
+                             timeout=15, max_output_bytes=4096)
+    except Exception:
+        return ''
+    if result.returncode != 0:
+        return ''
+    return result.stdout.decode('utf-8', errors='replace').strip()
+
+
+def github_token() -> str:
+    """The user's GitHub token for api.github.com, or '' when none is available.
+
+    Read once per process and cached; the value is never logged or printed.
+    Only callers that are about to send the value to api.github.com should
+    call this — never print the result."""
+    global _gh_token_cache
+    if _gh_token_cache is not None:
+        return '' if _gh_token_cache is _GH_TOKEN_UNAVAILABLE else _gh_token_cache
+    token = (os.environ.get('GITHUB_TOKEN', '').strip()
+             or os.environ.get('GH_TOKEN', '').strip())
+    if not token:
+        token = _gh_cli_token()
+    if not token:
+        _gh_token_cache = _GH_TOKEN_UNAVAILABLE
+        return ''
+    _gh_token_cache = token
+    return token
+
 
 # A single stalled read on a download may outlive a metadata request's
 # whole budget, but must not hang forever either.
@@ -209,6 +260,14 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None:
             new.redirect_hops = hops
+            # The stdlib copies every header onto the redirect target:
+            # never carry the Authorization header to another host.
+            new_host = (urlsplit(newurl).hostname or '').lower()
+            old_host = (urlsplit(req.full_url).hostname or '').lower()
+            if new_host != old_host:
+                for name in [n for n in new.headers
+                             if n.lower() == 'authorization']:
+                    del new.headers[name]
         return new
 
     @staticmethod
@@ -247,8 +306,18 @@ _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
 
 def _open(url: str, method: str = 'GET', timeout: float = DEFAULT_TIMEOUT):
     _validate_url(url)
-    request = urllib.request.Request(
-        url, method=method, headers={'User-Agent': USER_AGENT})
+    headers = {'User-Agent': USER_AGENT}
+    # The token is sent only to api.github.com over https — the one host
+    # it is authorized for, on the one transport it may ride. Download
+    # bytes come from other hosts and never carry it; the redirect guard
+    # below strips it there too.
+    parts = urlsplit(url)
+    host = (parts.hostname or '').lower()
+    if parts.scheme == 'https' and host == _GH_HOST:
+        token = github_token()
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+    request = urllib.request.Request(url, method=method, headers=headers)
     return _opener.open(request, timeout=timeout)
 
 

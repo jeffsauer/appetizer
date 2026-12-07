@@ -456,6 +456,37 @@ class GithubUpdaterTests(UpdaterTestCase):
                                side_effect=net.NetworkError('down')):
             self.assertIsNone(manager.is_update_available())
 
+    def test_undetermintable_source_refuses_with_the_honest_reason(self):
+        # The configured (non-embedded) source is unreachable: the release
+        # could not be determined, so the strict update path refuses —
+        # and the refusal names the check itself, never "this source
+        # exposes no usable digest" (which would mislead the user into
+        # looking at digests of a release they never reached).
+        el = self.make_el(content=b'\x7fELF' + b'\x00' * 96)
+        self.set_source(el, 'GithubUpdater', dict(self.CONFIG))
+        with mock.patch.object(net, 'fetch_json',
+                               side_effect=net.NetworkError('403')):
+            manager = GithubUpdater(el=el)
+            self.assertIsNone(manager.is_update_available())
+            with self.assertRaises(UpdateError) as caught:
+                manager.fetch('/tmp', updaters.POLICY_STRICT)
+        self.assertIn('could not determine the release', str(caught.exception))
+        self.assertNotIn('exposes no usable digest', str(caught.exception))
+
+    def test_reachable_source_without_digest_keeps_the_digest_refusal(self):
+        # The release was determined but its asset carries no usable
+        # digest: the pre-existing honest refusal is kept.
+        el = self.make_el(content=b'\x7fELF' + b'\x00' * 96)
+        self.set_source(el, 'GithubUpdater', dict(self.CONFIG))
+        release = make_release([{'name': 'Foo-1.0-x86_64.appimage',
+                                  'size': 4321}])
+        with mock.patch.object(net, 'fetch_json', return_value=release):
+            manager = GithubUpdater(el=el)
+            self.assertIs(manager.is_update_available(), True)
+            with self.assertRaises(UpdateError) as caught:
+                manager.fetch('/tmp', updaters.POLICY_STRICT)
+        self.assertIn('exposes no usable digest', str(caught.exception))
+
     def test_get_url_data_from_release_url(self):
         manager = GithubUpdater(el=None)
         data = manager.get_url_data(
