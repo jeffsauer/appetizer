@@ -46,6 +46,9 @@ BorderSurface {
   // Save pressed — or Enter held in the folder field (the field consumes
   // the key, so it cannot reach the panel's key catcher).
   signal saveRequested()
+  // Cancel pressed: close without saving — nothing is written and no
+  // status line fires. Disabled while the save chain is in flight.
+  signal cancelRequested()
 
   // Whether any field inside the card holds focus (Panel's key-catcher guard
   // reads this). The folder field must count: its raw TextInput swallows
@@ -233,16 +236,36 @@ BorderSurface {
       width: parent.width
     }
 
-    Button {
-      id: settingsSaveButton
-      text: settingsCard.strings.settingsSave
-      enabled: !settingsCard.settingsBusy
-      foreground: settingsCard.foreground
-      accent: Color.accent
-      fontFamily: settingsCard.fontFamily
-      fontSize: Style.font.caption
-      implicitHeight: settingsCard.controlHeight
-      onClicked: settingsCard.saveRequested()
+    Row {
+      width: parent.width
+      spacing: Style.spacing.sm
+
+      Button {
+        id: settingsSaveButton
+        text: settingsCard.strings.settingsSave
+        enabled: !settingsCard.settingsBusy
+        foreground: settingsCard.foreground
+        accent: Color.accent
+        fontFamily: settingsCard.fontFamily
+        fontSize: Style.font.caption
+        implicitHeight: settingsCard.controlHeight
+        onClicked: settingsCard.saveRequested()
+      }
+
+      // Cancel: the card closes with nothing saved and no status line.
+      // Disabled while the save chain runs (same gate as Save) — closing
+      // mid-chain would abandon the save the chain is still writing.
+      Button {
+        id: settingsCancelButton
+        text: settingsCard.strings.pickerCancel
+        enabled: !settingsCard.settingsBusy
+        foreground: settingsCard.foreground
+        accent: Color.accent
+        fontFamily: settingsCard.fontFamily
+        fontSize: Style.font.caption
+        implicitHeight: settingsCard.controlHeight
+        onClicked: settingsCard.cancelRequested()
+      }
     }
   }
 

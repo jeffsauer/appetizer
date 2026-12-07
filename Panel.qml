@@ -838,6 +838,15 @@ Panel {
     loadSettingsCard()
   }
 
+  // Cancel: the card closes with nothing saved — no --set-setting, no
+  // status line. The working copies die with the visit (the next open
+  // re-pours the store), so there is nothing to revert. The button is
+  // disabled while the save chain is in flight, so this is never a
+  // mid-chain close.
+  function cancelSettings() {
+    settingsOpen = false
+  }
+
   // Pour the store's settings into the card's working copies.
   function mirrorEditFields() {
     editEnabled = Model.state.settings.enabled
@@ -1482,6 +1491,7 @@ Panel {
             onManageOutsideToggled:
               root.editManageOutside = !root.editManageOutside
             onSaveRequested: root.saveSettings()
+            onCancelRequested: root.cancelSettings()
           }
 
           // ---- Body: loading / list / empty ------------------------------
