@@ -103,6 +103,10 @@ Panel {
   // pinned at open time, so a refresh cannot rewrite what is consented to.
   property bool updateAllOpen: false
   property var updateAllApps: []
+
+  // "Clean up" consent card: the broom click only OPENS it — nothing is
+  // deleted until the user accepts, and dismissing starts nothing.
+  property bool cleanupOpen: false
   readonly property var updateAllSummary: Model.updateAllSummary(root.updateAllApps)
   // The ids whose background job still has to be spawned.
   property var updateAllQueue: []
@@ -764,6 +768,48 @@ Panel {
   function pumpUpdateAll() { return updatesCtl.pumpUpdateAll() }
   function updateItem(item, killRunning) { return updatesCtl.updateItem(item, killRunning) }
 
+  // "Clean up": the click only OPENS the consent card — nothing runs until
+  // the user accepts. The confirm runs --clean-menu once, then adopts
+  // whatever the backend reports.
+  function requestCleanup() {
+    if (Model.state.busy.remove) return
+    // Only one consent card at a time (same rule as requestUpdateAll).
+    dismissForceQuit()
+    dismissUpdateAll()
+    cleanupOpen = true
+  }
+
+  function dismissCleanup() {
+    cleanupOpen = false
+  }
+
+  function confirmCleanup() {
+    if (!root.cleanupOpen) return
+    root.cleanupOpen = false
+    if (Model.state.busy.remove) return
+    Model.setBusy("remove", true)
+    syncFromModel()
+    callBackend(["--clean-menu", "--yes", "--json"], null, function(result) {
+      Model.setBusy("remove", false)
+      if (result.ok) {
+        var action = Model.parseActionJson(result.stdout)
+        if (action.result === "cleaned" || action.result === "nothing"
+            || action.result === "skipped") {
+          Model.clearError()
+          if (action.message !== "") Model.setStatus(action.message)
+          // The backend's own scan rides this document — adopt it.
+          if (action.duplicates) Model.setDuplicates(action.duplicates)
+        } else {
+          reportFailure(result, "clean-menu")
+        }
+      } else {
+        reportFailure(result, "clean-menu")
+      }
+      syncFromModel()
+      refresh()
+    })
+  }
+
   // Delegating wrappers: the background-job cluster lives in PanelJobs.qml.
   function jobActive(id) { return jobs.jobActive(id) }
   function refreshJobStates() { return jobs.refreshJobStates() }
@@ -1166,6 +1212,7 @@ Panel {
         // and no job is spawned.
         onCloseRequested: {
           if (root.forceQuitId !== "") root.dismissForceQuit()
+          else if (root.cleanupOpen) root.dismissCleanup()
           else if (root.updateAllOpen) root.dismissUpdateAll()
           else if (root.previewOpen) root.dismissPreview()
           else root.requestClose()
@@ -1178,6 +1225,7 @@ Panel {
         // the batch the card names.
         onActivateRequested: {
           if (root.forceQuitId !== "") root.confirmForceQuit()
+          else if (root.cleanupOpen) root.confirmCleanup()
           else if (root.updateAllOpen) root.confirmUpdateAll()
           else if (root.previewOpen) root.confirmPreview()
         }
@@ -1188,7 +1236,7 @@ Panel {
           // or dismissed (a refresh racing the fetch would only earn the
           // shared-process "busy" banner). The force-quit card is modal in
           // the same way while it asks — and so is the "Update all" card.
-          if (root.forceQuitId !== "" || root.updateAllOpen
+          if (root.forceQuitId !== "" || root.cleanupOpen || root.updateAllOpen
               || root.previewOpen || root.busyPreview) return
           if (t === "r" || t === "R") root.refresh()
           else if (t === "i" || t === "I") root.integrateRequested()
@@ -1206,6 +1254,7 @@ Panel {
             pickerOpen: root.pickerOpen
             busyList: root.busyList
             busyUpdates: root.busyUpdates
+            busyRemove: root.busyRemove
             pendingIds: root.pendingIds
             pinned: root.pinned
             subtitleText: root.subtitleText
@@ -1222,6 +1271,7 @@ Panel {
             onCheckUpdatesClicked: root.checkUpdates()
             onUpdateAllClicked: root.requestUpdateAll()
             onPinToggled: root.pinned = !root.pinned
+            onCleanupClicked: root.requestCleanup()
             onSettingsClicked: root.toggleSettings()
           }
 
@@ -1305,6 +1355,20 @@ Panel {
             controlHeight: root.controlHeight
             onConfirmed: root.confirmUpdateAll()
             onDismissed: root.dismissUpdateAll()
+          }
+
+          // ---- "Clean up" consent card ──────────────────────────────────
+          CleanupCard {
+            id: cleanupCard
+            cleanupOpen: root.cleanupOpen
+            strings: root.strings
+            foreground: root.foreground
+            dim: root.dim
+            urgent: root.urgent
+            fontFamily: root.fontFamily
+            controlHeight: root.controlHeight
+            onConfirmed: root.confirmCleanup()
+            onDismissed: root.dismissCleanup()
           }
 
           // ---- Python dependency card (authorized install) ----------------

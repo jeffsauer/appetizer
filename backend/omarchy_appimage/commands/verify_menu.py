@@ -335,6 +335,93 @@ def _resolve_duplicate_entry(target):
         f'(see --verify-menu-entries for the current duplicates)')
 
 
+def _entry_job_refusal(entry):
+    """A refusal message when a live update job owns this entry, else None.
+
+    Plugin-owned entries only: that is the only kind a job can claim (its
+    desktop id comes from the plugin's integrated apps). A hand-written
+    user entry is never refused.
+    """
+    if _record_for_entry(entry['path']) is None:
+        return None
+    desktop_id = os.path.basename(entry['path'])
+    try:
+        active = jobs.active_job(desktop_id)
+    except Exception as e:
+        logging.warning('could not read the active job: %s', e)
+        active = None
+    if active is not None:
+        return (f'{entry["path"]} is being updated by a running job '
+                f'(pid {active.get("pid")}); refusing to remove it')
+    try:
+        held = jobs.claim_held(desktop_id)
+    except Exception:
+        held = False
+    if held:
+        return (f'{entry["path"]} is being updated right now; refusing to '
+                f'remove it')
+    return None
+
+
+def _remove_entry_surgically(entry, force_delete):
+    """The surgical removal of exactly one entry the scan reported.
+
+    Exactly: the .desktop file (always), plus — for a plugin-owned entry
+    (one with an apps.ini record whose desktop_file_path resolves to
+    it) — the plugin-owned icon it points at and its apps.ini record.
+    Never touches the AppImage file, other entries, or any record not
+    owned by this entry.
+
+    Returns (removed_files, icon, icon_deleted, record_deleted). Raises
+    OperationError when the .desktop file itself cannot be removed.
+    """
+    entry_path = entry['path']
+    record = _record_for_entry(entry_path)
+    plugin_owned = record is not None
+
+    removed_files = []
+
+    def _trash(path):
+        ok = _trash_file(path, force_delete)
+        if ok:
+            removed_files.append(path)
+        return ok
+
+    # 1) the .desktop file itself — always.
+    if not _trash(entry_path):
+        raise OperationError(f'could not remove {entry_path}')
+
+    # 2) icon + record, plugin-owned entries only: the icon is either the
+    #    path recorded at install time or an entry inside the managed
+    #    folder's .icons tree with a matching stem; the record goes with
+    #    the entry (no orphan records).
+    icon = None
+    icon_deleted = False
+    if plugin_owned:
+        candidate = _plugin_icon_candidates(entry_path, record)
+        if candidate and _trash(candidate):
+            icon = candidate
+            icon_deleted = True
+
+    record_deleted = False
+    if plugin_owned:
+        try:
+            # The record lives under the md5 of the recorded AppImage path;
+            # a pseudo-element with that path is what delete_app_config
+            # wants. The AppImage itself stays untouched.
+            appimage_path = record.get('appimage_path') or record.get(
+                'file_path') or ''
+            if appimage_path:
+                pseudo = types.SimpleNamespace(file_path=appimage_path)
+                Config.delete_app_config(pseudo)
+                record_deleted = True
+        except Exception as e:
+            logging.warning('could not delete the apps.ini record for %s: %s',
+                            entry_path, e)
+
+    return removed_files, icon, icon_deleted, record_deleted
+
+
 def _trash_file(path, force_delete):
     """Trash one file (delete when --delete). Mirrors provider_uninstall."""
     try:
@@ -450,30 +537,11 @@ def cmd_remove_duplicate(args):
     entry = _resolve_duplicate_entry(target)
     entry_path = entry['path']
 
-    record = _record_for_entry(entry_path)
-    plugin_owned = record is not None
-
     # An entry a live update job owns must never be removed underneath it
     # (the same refusal --remove makes): refuse early, nothing is deleted.
-    if plugin_owned:
-        desktop_id = os.path.basename(entry_path)
-        try:
-            active = jobs.active_job(desktop_id)
-        except Exception as e:
-            logging.warning('could not read the active job: %s', e)
-            active = None
-        if active is not None:
-            raise OperationError(
-                f'{entry_path} is being updated by a running job '
-                f'(pid {active.get("pid")}); refusing to remove it')
-        try:
-            held = jobs.claim_held(desktop_id)
-        except Exception:
-            held = False
-        if held:
-            raise OperationError(
-                f'{entry_path} is being updated right now; refusing to '
-                f'remove it')
+    refusal = _entry_job_refusal(entry)
+    if refusal:
+        raise OperationError(refusal)
 
     if not assume_yes:
         print(f'The following menu entry would be removed:')
@@ -487,45 +555,8 @@ def cmd_remove_duplicate(args):
         if ans.lower() != 'y':
             return EXIT_OK
 
-    removed_files = []
-
-    def _trash(path):
-        ok = _trash_file(path, force_delete)
-        if ok:
-            removed_files.append(path)
-        return ok
-
-    # 1) the .desktop file itself — always.
-    if not _trash(entry_path):
-        raise OperationError(f'could not remove {entry_path}')
-
-    # 2) icon + record, plugin-owned entries only: the icon is either the
-    #    path recorded at install time or an entry inside the managed
-    #    folder's .icons tree with a matching stem; the record goes with
-    #    the entry (no orphan records).
-    icon = None
-    icon_deleted = False
-    if plugin_owned:
-        candidate = _plugin_icon_candidates(entry_path, record)
-        if candidate and _trash(candidate):
-            icon = candidate
-            icon_deleted = True
-
-    record_deleted = False
-    if plugin_owned:
-        try:
-            # The record lives under the md5 of the recorded AppImage path;
-            # a pseudo-element with that path is what delete_app_config
-            # wants. The AppImage itself stays untouched.
-            appimage_path = record.get('appimage_path') or record.get(
-                'file_path') or ''
-            if appimage_path:
-                pseudo = types.SimpleNamespace(file_path=appimage_path)
-                Config.delete_app_config(pseudo)
-                record_deleted = True
-        except Exception as e:
-            logging.warning('could not delete the apps.ini record for %s: %s',
-                            entry_path, e)
+    removed_files, icon, icon_deleted, record_deleted = \
+        _remove_entry_surgically(entry, force_delete)
 
     message = f'{entry_path} was removed successfully'
     if json_output:
@@ -552,3 +583,225 @@ def cmd_remove_duplicate(args):
         if record_deleted:
             print('  its integration record was removed (the AppImage itself was left untouched)')
     return EXIT_OK
+
+
+def _is_stale(entry):
+    """True when the entry's resolved .appimage target is missing on disk.
+
+    An entry whose target cannot be resolved (empty execTarget) is never
+    treated as stale: staleness must be proven, not guessed."""
+    target = entry.get('execTarget') or ''
+    if not target:
+        return False
+    return not os.path.exists(target)
+
+
+def _keeper_for_group(group):
+    """The one entry a duplicate group keeps, or None when the whole
+    group is stale (then every entry goes).
+
+    Rule, in order: a live plugin-owned entry, else a live user entry,
+    else nothing. Stale entries are never keepers."""
+    for e in group['entries']:
+        if e['kind'] == 'plugin' and not _is_stale(e):
+            return e
+    for e in group['entries']:
+        if not _is_stale(e):
+            return e
+    return None
+
+
+def cmd_clean_menu(args):
+    """--clean-menu [--yes|--json] [--delete]
+
+    Deletes stale and duplicate AppImage menu entries. Stale: the entry's
+    resolved .appimage target is missing on disk (an entry whose target
+    cannot be resolved is never treated as stale). Duplicate: the entry is
+    in a same-name/same-target group and is not the kept one — a live
+    plugin-owned entry beats a live user entry, and a group with no live
+    entry is deleted whole. Entries a live update job owns are skipped,
+    reported, never fatal.
+
+    Never touches the AppImage file itself, out-of-scope entries, or an
+    entry the scan would not see. Deletion uses the same surgical rules as
+    --remove-duplicate: the .desktop file always; plugin-owned icon and
+    apps.ini record for plugin-owned entries; --delete removes permanently
+    instead of trashes.
+
+    --json requires --yes (no interactive prompts). No positional
+    arguments are accepted."""
+    _reject_unknown_options(args, {'--json', '--yes', '-y', '--delete'})
+    json_output = '--json' in args
+    assume_yes = ('-y' in args) or ('--yes' in args)
+    force_delete = '--delete' in args
+
+    if json_output and not assume_yes:
+        _print_json({
+            'schema_version': constants.JSON_SCHEMA_VERSION,
+            'result': 'error',
+            'error': '--json mode requires --yes (no interactive prompts)',
+        })
+        return EXIT_USAGE
+
+    positional = _remove_flag_value(args, ['--json', '--yes', '-y',
+                                           '--delete'])
+    if positional:
+        raise UsageError('--clean-menu takes no arguments; '
+                         'the scan decides what to clean')
+
+    applications_dir = constants.user_applications_dir()
+    if not os.path.isdir(applications_dir):
+        entries, skipped_scan = [], []
+    else:
+        entries, skipped_scan = _collect_entries(applications_dir)
+
+    # ---- build the plan ---------------------------------------------------
+    groups = _group_entries(entries)
+    in_group = {e['path'] for group in groups for e in group['entries']}
+
+    plan = []  # (entry, reason) pairs, sorted by path
+    kept = []
+    for group in groups:
+        keeper = _keeper_for_group(group)
+        for e in group['entries']:
+            if keeper is not None and e['path'] == keeper['path']:
+                kept.append({'path': e['path'], 'name': e['name'],
+                             'kind': e['kind'], 'reason': 'duplicate-keeper'})
+                continue
+            plan.append((e, 'stale' if _is_stale(e) else 'duplicate'))
+    for e in entries:
+        if e['path'] in in_group:
+            continue
+        if _is_stale(e):
+            plan.append((e, 'stale'))
+
+    plan.sort(key=lambda item: item[0]['path'])
+    kept.sort(key=lambda item: item['path'])
+
+    # ---- filter out entries a live update job owns ------------------------
+    to_remove = []
+    skipped = []
+    for e, reason in plan:
+        refusal = _entry_job_refusal(e)
+        if refusal:
+            skipped.append({'path': e['path'], 'name': e['name'],
+                            'kind': e['kind'], 'error': refusal})
+            continue
+        to_remove.append((e, reason))
+
+    # ---- nothing to clean --------------------------------------------------
+    if not to_remove:
+        result = 'skipped' if skipped else 'nothing'
+        if skipped:
+            n = len(skipped)
+            message = (f'Nothing removed — {n} menu entr{"y" if n == 1 else "ies"} '
+                       'owned by a running update.')
+        else:
+            message = 'Nothing to clean.'
+        doc = {
+            'schema_version': constants.JSON_SCHEMA_VERSION,
+            'result': result,
+            'message': message,
+            'removed': [],
+            'kept': kept,
+            'skipped': skipped,
+            'failed': [],
+        }
+        _add_fresh_scan(doc)
+        if json_output:
+            _print_json(doc)
+        else:
+            print(message)
+            _print_skipped(skipped)
+        return EXIT_OK
+
+    # ---- interactive confirm ----------------------------------------------
+    if not assume_yes:
+        print('The following AppImage menu entries would be removed:')
+        for e, reason in to_remove:
+            print(f'  {e["path"]}  ({reason})')
+        if kept:
+            print(f'Kept: {len(kept)} duplicate group keeper'
+                  f'{"s" if len(kept) != 1 else ""} '
+                  f'(plugin-owned and live entries are kept)')
+        if skipped:
+            print(f'Skipped: {len(skipped)} — owned by a running update')
+        q = (f'Remove {len(to_remove)} menu entries?')
+        if force_delete:
+            q += ' This action is irreversible'
+        ans = _ask(f'{q} (y/N)', ['y', 'Y', 'n', 'N'])
+        if ans.lower() != 'y':
+            print('Cancelled.')
+            return EXIT_OK
+
+    # ---- remove ------------------------------------------------------------
+    removed = []
+    failed = []
+    for e, reason in to_remove:
+        try:
+            _removed_files, _icon, icon_deleted, record_deleted = \
+                _remove_entry_surgically(e, force_delete)
+        except OperationError as err:
+            failed.append({'path': e['path'], 'name': e['name'],
+                           'kind': e['kind'], 'error': str(err)})
+            continue
+        removed.append({'path': e['path'], 'name': e['name'],
+                        'kind': e['kind'], 'reason': reason,
+                        'icon_deleted': icon_deleted,
+                        'record_deleted': record_deleted})
+
+    if not removed and failed:
+        paths = ', '.join(item['path'] for item in failed)
+        raise OperationError(
+            f'could not remove any of the {len(failed)} selected AppImage '
+            f'menu entries: {paths}')
+
+    n = len(removed)
+    message = (f'Removed 1 menu entry.' if n == 1
+               else f'Removed {n} menu entries.')
+    result = 'cleaned'
+
+    doc = {
+        'schema_version': constants.JSON_SCHEMA_VERSION,
+        'result': result,
+        'message': message,
+        'removed': removed,
+        'kept': kept,
+        'skipped': skipped,
+        'failed': failed,
+    }
+    _add_fresh_scan(doc)
+    if force_delete:
+        doc['deleted_permanently'] = True
+    if json_output:
+        _print_json(doc)
+    else:
+        print(message)
+        for item in removed:
+            print(f'  removed {item["path"]}  ({item["reason"]})')
+        _print_skipped(skipped)
+        _print_failed(failed)
+    return EXIT_OK
+
+
+def _add_fresh_scan(doc):
+    """The additive fresh duplicate-scan verdict (never raises)."""
+    dups = duplicates_for_mutation()
+    if dups is not None:
+        doc['duplicates'] = dups
+
+
+def _print_skipped(skipped):
+    if not skipped:
+        return
+    print('Skipped (owned by a running update):')
+    for item in skipped:
+        print(f'  {item["path"]}  — {item["error"]}')
+
+
+def _print_failed(failed):
+    if not failed:
+        return
+    print('Failed (not removed):')
+    for item in failed:
+        print(f'  {item["path"]}  — {item["error"]}')

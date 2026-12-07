@@ -419,6 +419,57 @@ document carries `result: "removed"`, the `entry` (path / name / kind),
 that could not be removed or is missing leaves `icon_deleted` false, and
 same for `record_deleted`).
 
+### `--clean-menu [--yes] [--delete] [--json]`
+
+Deletes stale and duplicate AppImage menu entries. No positional
+arguments are accepted — the scan decides what goes.
+
+- **Stale**: the entry's resolved `.appimage` target is missing on disk.
+  An entry whose target cannot be resolved is never treated as stale —
+  staleness must be proven, not guessed.
+- **Duplicate**: the entry is in a same-name/same-target group (same
+  semantics as `--verify-menu-entries`) and is not the keeper. A group
+  keeps exactly one entry — a live plugin-owned entry, else a live user
+  entry; a group with no live entry is deleted whole.
+
+Removal uses the same surgical rules as `--remove-duplicate`: the
+`.desktop` file always; plugin-owned entries also lose their plugin-owned
+icon and `apps.ini` record. The AppImage itself is never touched, and
+out-of-scope or unreadable entries are never removed. `--delete` removes
+the files permanently instead of trashes them (irreversible).
+
+Entries a live update job owns are **skipped**, not removed: the
+plugin-owned half of `--remove`'s job refusal is applied (a live job or a
+held claim); user-owned entries carry no claim and are never refused.
+
+`--json` requires `--yes` (no interactive prompts), exit 2 otherwise.
+Without `--yes`, an interactive terminal is offered one confirmation
+listing the to-remove entries, the kept keeper count and the skipped
+count (`y/N`, `--delete` adds "This action is irreversible"); a declined
+confirmation exits 0 with `Cancelled.`
+
+Exit codes:
+
+- `cleaned` — at least one entry was removed (`removed` lists the
+  per-entry results: `path` / `name` / `kind` / `reason` (`stale` or
+  `duplicate`) / `icon_deleted` / `record_deleted`).
+- `nothing` — the scan found no candidates (empty `removed`).
+- `skipped` — every candidate is owned by a running update (non-empty
+  `skipped`, empty `removed`).
+- Exit 1, error document — removal failed for every selected entry.
+- Exit 2 — usage error (`--json` without `--yes`, or a positional
+  argument).
+
+The JSON document also carries `kept` (the duplicate-group keepers, each
+with `reason: "duplicate-keeper"`), `skipped` (`path` / `name` / `kind` /
+`error`), `failed` (same shape) and the additive `duplicates` scan
+verdict (same as every mutation). A permanent removal additionally
+carries `deleted_permanently: true`.
+
+Plain text (no `--json`): the `cleaned` / `nothing` / `skipped` message,
+then one `removed <path>  (<reason>)` line per removed entry, plus the
+skipped and failed blocks.
+
 ### `--list-updates [--json]`
 
 Checks every installed app that has an update source (custom config or
@@ -1050,6 +1101,18 @@ could not be removed (or that is missing) leaves `icon_deleted` false,
 and a record that could not be deleted leaves `record_deleted` false.
 Both are `false` for a user entry.
 
+### `--clean-menu --yes --json` (success)
+
+```json
+{"schema_version": 1, "result": "cleaned", "message": "Removed 2 menu entries.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "plugin", "reason": "duplicate-keeper"}], "skipped": [], "failed": [], "duplicates": {"result": "duplicates", "checked": 4, "skipped": [], "duplicates": [{"reason": "same-name", "name": "<display name>", "execTarget": "<abs .appimage path>", "entries": [{"path": "<abs .desktop path>", "name": "<display name>", "execTarget": "<abs .appimage path>", "kind": "plugin"}]}]}}
+```
+
+`reason` on a removed entry is `stale` (its resolved target is gone) or
+`duplicate` (it is not the group's keeper); `kept` lists the keeper the
+group keeps with `reason: "duplicate-keeper"`. `duplicates` is the
+fresh scan the mutation rides (never raises); a failed run additionally
+carries `failed` with the same per-entry shape and an `error` message.
+
 ### `--first-run-integrate [--json]`
 
 The one-shot first-run sweep: integrates every AppImage found directly in
@@ -1106,13 +1169,13 @@ integrated app and one `!` line per failed app.
 | Option | Meaning |
 |---|---|
 | `--json` | Machine-readable JSON on stdout (see schemas below) |
-| `--yes` / `-y` | Skip interactive confirmation (required with `--json` for `--integrate` / `--remove` / `--update` / `--remove-duplicate`) |
+| `--yes` / `-y` | Skip interactive confirmation (required with `--json` for `--integrate` / `--remove` / `--update` / `--remove-duplicate` / `--clean-menu`) |
 | `--replace` | Replace the conflicting app instead of keeping both (integrate) |
 | `--keep-both` | Keep the old version when updating |
 | `--force` | Replace the AppImage even while the app is running, without closing it |
 | `--kill-running` | On `--update` / `--update --async`: close the running app instead of skipping it — the flag is the consent, no question is asked (see `--update`). Ignored by `--keep-both`, which installs beside the running file and closes nothing |
 | `--async` | With `--update`: run the whole update as a detached background job and report `job-started` immediately (see the `--update --async` section) |
-| `--delete` | Bypass the trash (irreversible) — `--remove` / `--remove-duplicate` |
+| `--delete` | Bypass the trash (irreversible) — `--remove` / `--remove-duplicate` / `--clean-menu` |
 | `--help` / `-h` | Usage text, exit 0 |
 
 Every verb validates its own option set. An option it does not document is a

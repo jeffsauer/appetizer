@@ -63,6 +63,7 @@ Item {
     if (ids.length === 0) return
     // Only one consent card at a time (see requestUpdate).
     dismissForceQuit()
+    panel.cleanupOpen = false
     var apps = []
     for (var i = 0; i < ids.length; i++) {
       var item = panel.modelApi.findItem(ids[i])

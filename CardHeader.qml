@@ -16,6 +16,7 @@ Item {
   property bool pickerOpen: false
   property bool busyList: false
   property bool busyUpdates: false
+  property bool busyRemove: false
   // The apps a batch update would touch: the Update-all button is enabled
   // exactly while this is not empty.
   property var pendingIds: []
@@ -35,6 +36,7 @@ Item {
   signal refreshClicked()
   signal checkUpdatesClicked()
   signal updateAllClicked()
+  signal cleanupClicked()
   signal pinToggled()
   signal settingsClicked()
 
@@ -240,6 +242,42 @@ Item {
       }
 
       onClicked: cardHeader.pinToggled()
+    }
+
+    // "Clean up": opens the consent card asking whether to delete stale
+    // or duplicate menu entries. The click only OPENS the card — nothing
+    // is deleted until the user accepts it.
+    Button {
+      id: cleanupButton
+      text: ""
+      enabled: !cardHeader.busyRemove
+      anchors.verticalCenter: parent.verticalCenter
+      foreground: cardHeader.foreground
+      accent: Color.accent
+      fontFamily: cardHeader.fontFamily
+      fontSize: Style.font.bodySmall
+      implicitHeight: cardHeader.controlHeight
+      tooltipText: cardHeader.strings.cleanupTooltip
+      implicitWidth: cleanupRow.implicitWidth
+        + cleanupButton.horizontalPadding * 2
+        + cleanupButton._reservedBorderLeft
+        + cleanupButton._reservedBorderRight
+
+      Row {
+        id: cleanupRow
+        anchors.centerIn: parent
+        spacing: Style.spacing.xs
+
+        ThemeIcon {
+          name: "broom"
+          size: Style.font.icon
+          strokeWidth: 1.75
+          color: cleanupButton.foreground
+          anchors.verticalCenter: parent.verticalCenter
+        }
+      }
+
+      onClicked: cardHeader.cleanupClicked()
     }
 
     // Settings gear: toggles the settings card below.

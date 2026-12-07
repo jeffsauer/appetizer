@@ -361,3 +361,230 @@ class MutationHookTests(FakeXDGTestCase):
         self.assertIn('duplicates', doc)
         self.assertEqual(doc['duplicates']['result'], 'clean')
         self.assertEqual(doc['duplicates']['checked'], 1)
+
+
+class CleanMenuCliTests(FakeXDGTestCase):
+    """End-to-end CLI tests for --clean-menu: stale and duplicate AppImage
+    menu entries, keeper selection, job-owned refusals and the doc shape."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.applications_dir, exist_ok=True)
+
+    # ------------------------------------------------------------- helpers
+
+    def _appimage(self, name='fakeapp.appimage'):
+        path = os.path.join(self.managed_dir, name)
+        os.makedirs(self.managed_dir, exist_ok=True)
+        if not os.path.isfile(path):
+            Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        return path
+
+    def _entry(self, filename, name, appimage=None):
+        appimage = appimage if appimage is not None else self._appimage()
+        path = os.path.join(self.applications_dir, filename)
+        Path(path).write_text(
+            '[Desktop Entry]\nName={n}\nExec=env DESKTOPINTEGRATION=1 {p}\n'
+            'TryExec={p}\nType=Application\nTerminal=false\n'.format(
+                n=name, p=appimage))
+        return path
+
+    def _recorded_entry(self, desktop_name='fakeapp', app_name='Fake App'):
+        os.makedirs(os.path.join(self.managed_dir, '.icons'), exist_ok=True)
+        appimage = os.path.join(self.managed_dir, desktop_name + '.appimage')
+        Path(appimage).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        icon = os.path.join(self.managed_dir, '.icons', desktop_name + '.png')
+        Path(icon).write_bytes(b'\x89PNG\r\n\x1a\n')
+        desktop = os.path.join(self.applications_dir, desktop_name + '.desktop')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name={app_name}
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={icon}
+Type=Application
+Terminal=false
+X-AppImage-Version=1.0
+''')
+        el = AppImageListElement(name=app_name, description='',
+                                 provider='AppImage',
+                                 installed_status=InstalledStatus.INSTALLED,
+                                 file_path=appimage,
+                                 desktop_file_path=desktop)
+        Config.set_app_config(el, {
+            'appimage_path': appimage,
+            'desktop_file_path': desktop,
+            'icon_path': icon,
+            'default_exec_arguments': '',
+        })
+        return appimage, desktop, icon
+
+    def _record_keys(self):
+        return {section for section, _rec in Config.iter_app_records()}
+
+    # ------------------------------------------------------------- tests
+
+    def test_nothing_to_clean_reports_nothing(self):
+        self._entry('fakeapp.desktop', 'Fake App')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'nothing')
+        self.assertEqual(doc['removed'], [])
+        self.assertEqual(doc['failed'], [])
+        self.assertEqual(doc['skipped'], [])
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.applications_dir, 'fakeapp.desktop')))
+
+    def test_stale_entry_is_removed(self):
+        # The entry points at a missing AppImage: it is stale and goes.
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        entry = self._entry('stale.desktop', 'Stale App', appimage)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 1)
+        self.assertEqual(doc['removed'][0]['path'], entry)
+        self.assertEqual(doc['removed'][0]['reason'], 'stale')
+        self.assertFalse(os.path.exists(entry))
+        self.assertEqual(doc['duplicates']['result'], 'clean')
+
+    def test_live_entry_is_never_removed(self):
+        self._appimage()
+        self._entry('fakeapp.desktop', 'Fake App')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'nothing')
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.applications_dir, 'fakeapp.desktop')))
+
+    def test_duplicate_group_keeps_plugin_owned_entry_and_removes_user(self):
+        # Both live, same display name: the plugin-owned entry is the
+        # keeper; the user entry is removed; icon and record stay put.
+        appimage, desktop, icon = self._recorded_entry()
+        user_app = os.path.join(self.managed_dir, 'user.appimage')
+        Path(user_app).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02')
+        user_entry = self._entry('user-copy.desktop', 'Fake App', user_app)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 1)
+        self.assertEqual(doc['removed'][0]['path'], user_entry)
+        self.assertEqual(doc['removed'][0]['reason'], 'duplicate')
+        self.assertEqual(len(doc['kept']), 1)
+        self.assertEqual(doc['kept'][0]['path'], desktop)
+        self.assertEqual(doc['kept'][0]['reason'], 'duplicate-keeper')
+        self.assertFalse(os.path.exists(user_entry))
+        # keeper, icon, record all survive — the AppImage is untouched too
+        self.assertTrue(os.path.isfile(desktop))
+        self.assertTrue(os.path.isfile(icon))
+        self.assertTrue(os.path.isfile(appimage))
+        self.assertTrue(len(self._record_keys()) == 1)
+
+    def test_fully_stale_group_is_removed_whole(self):
+        # Both entries point at missing AppImages: no keeper, the whole
+        # group goes.
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        self._entry('one.desktop', 'Same Name', appimage)
+        self._entry('two.desktop', 'Same Name', appimage)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(len(doc['removed']), 2)
+        self.assertEqual(doc['kept'], [])
+        for entry in doc['removed']:
+            self.assertEqual(entry['reason'], 'stale')
+        self.assertEqual(os.listdir(self.applications_dir), [])
+
+    def test_job_owned_entry_is_skipped_not_fatal(self):
+        # A stale plugin-owned entry (a live job owns it, so it must stay)
+        # plus a stale plain user entry (plain stale, must go).
+        appimage, desktop, icon = self._recorded_entry()
+        desktop_id = os.path.basename(desktop)
+        jobs.write_job(desktop_id, {
+            'desktop_id': desktop_id,
+            'phase': 'downloading',
+            'status': 'downloading',
+            'progress': 0.5,
+            'heartbeat': time.time(),
+            'pid': os.getpid(),
+            'message': 'downloading update',
+        })
+        os.remove(appimage)  # the entry's target is gone -> stale
+        user_entry = self._entry('user-copy.desktop', 'User App',
+                                 os.path.join(self.managed_dir, 'gone-user.appimage'))
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        # the job-owned plugin entry is skipped; the user entry is removed
+        self.assertEqual(len(doc['skipped']), 1)
+        self.assertEqual(doc['skipped'][0]['path'], desktop)
+        self.assertEqual(len(doc['removed']), 1)
+        self.assertEqual(doc['removed'][0]['path'], user_entry)
+        self.assertTrue(os.path.isfile(desktop))
+        self.assertFalse(os.path.exists(user_entry))
+        self.assertTrue(os.path.isfile(icon))
+
+    def test_all_candidates_job_owned_reports_skipped(self):
+        appimage, desktop, icon = self._recorded_entry()
+        desktop_id = os.path.basename(desktop)
+        jobs.write_job(desktop_id, {
+            'desktop_id': desktop_id,
+            'phase': 'downloading',
+            'status': 'downloading',
+            'progress': 0.5,
+            'heartbeat': time.time(),
+            'pid': os.getpid(),
+            'message': 'downloading update',
+        })
+        # No duplicate partners: the plugin entry is stale and job-owned.
+        os.remove(appimage)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'skipped')
+        self.assertEqual(len(doc['removed']), 0)
+        self.assertEqual(len(doc['skipped']), 1)
+        self.assertTrue(os.path.isfile(desktop))
+
+    def test_json_without_yes_is_a_usage_error(self):
+        proc = self.run_cli('--clean-menu', '--json')
+        self.assertEqual(proc.returncode, 2)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'error')
+        self.assertIn('--yes', doc['error'])
+
+    def test_positional_argument_is_a_usage_error(self):
+        proc = self.run_cli('--clean-menu', 'some.desktop', '--yes', '--json')
+        self.assertEqual(proc.returncode, 2)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'error')
+
+    def test_unknown_option_is_a_usage_error(self):
+        proc = self.run_cli('--clean-menu', '--bogus', '--yes', '--json')
+        self.assertEqual(proc.returncode, 2)
+
+    def test_delete_flag_removes_permanently(self):
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        entry = self._entry('stale.desktop', 'Stale App', appimage)
+        proc = self.run_cli('--clean-menu', '--yes', '--json', '--delete')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['deleted_permanently'], True)
+        self.assertFalse(os.path.exists(entry))
+
+    def test_doc_carries_the_fresh_scan_after_cleanup(self):
+        # A stale entry plus an unrelated clean entry: after the cleanup,
+        # the additive duplicates doc shows the surviving clean scan.
+        self._entry('stale.desktop', 'Stale App',
+                    os.path.join(self.managed_dir, 'gone.appimage'))
+        self._entry('fakeapp.desktop', 'Fake App')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertIn('duplicates', doc)
+        self.assertEqual(doc['duplicates']['result'], 'clean')
+        self.assertEqual(doc['duplicates']['checked'], 1)

@@ -17,7 +17,7 @@ UI icons are from [tabler-icons](https://github.com/tabler/tabler-icons)
 (MIT, Paweł Kuna) — see [icons/LICENSE-TABLER.md](icons/LICENSE-TABLER.md).
 
 The panel header is a row of icon-only buttons with tooltips —
-Integrate, Refresh, Check updates, Pin, Settings. Pin toggles the panel
+Integrate, Refresh, Check updates, Pin, Clean up, Settings. Pin toggles the panel
 between the full-screen overlay and a compact floating window
 (session-only, never persisted). When updates are pending, the bar
 badge turns urgent and counts them.
@@ -155,6 +155,7 @@ python3 backend/main.py --pick-file --json
 python3 backend/main.py --remove <desktop-id> --yes --json
 python3 backend/main.py --verify-menu-entries --json
 python3 backend/main.py --remove-duplicate <target> --yes --json
+python3 backend/main.py --clean-menu --yes --json
 python3 backend/main.py --list-updates --json
 python3 backend/main.py --update <desktop-id> --yes --json
 python3 backend/main.py --update <desktop-id> --yes --json --async
@@ -214,6 +215,18 @@ plugin-owned icon and its `apps.ini` record, with the AppImage itself
 never touched. The terminal `done` job document of an async update
 carries the same key, so the panel and the notification agree. The full
 shape is in [backend/CONTRACT.md](backend/CONTRACT.md).
+
+For a bulk action there is `--clean-menu` (`--yes` required with
+`--json`): it deletes every stale AppImage menu entry (its resolved
+`.appimage` target is gone — entries with an unresolvable target are
+never treated as stale) and every duplicate-group entry that is not the
+kept one (a live plugin-owned entry beats a live user entry; a fully
+stale group is deleted whole). One entry per duplicate group is kept —
+duplicates never delete the AppImage itself, and entries a live update
+job owns are skipped, never removed. The panel wires it to a broom
+button in the toolbar: click opens a consent card, `Yes` runs the
+cleanup, and the message and the refreshed verdict are shown on the
+panel.
 
 ### Integrate picker
 

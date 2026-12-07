@@ -69,6 +69,7 @@ from .commands.first_run import (cmd_first_run_integrate,
                                  first_run_sentinel_path)
 from .commands.verify_menu import (cmd_verify_menu_entries,
                                    cmd_remove_duplicate,
+                                   cmd_clean_menu,
                                    duplicates_for_mutation, scan_duplicates)
 # shared singletons the tests reach through this facade
 from . import janitor
@@ -164,10 +165,19 @@ Commands:
                            record. The AppImage itself is never touched,
                            nor any other entry. An entry a live update job
                            owns is refused, like --remove
+  --clean-menu            Delete stale and duplicate AppImage menu entries:
+                           stale = the entry's resolved .appimage target is
+                           missing on disk; duplicate = an entry in a
+                           same-name/same-target group that is not the kept
+                           one (a live plugin-owned entry beats a live user
+                           entry; a fully stale group goes whole). Entries a
+                           live update job owns are skipped. Same surgical
+                           rules as --remove-duplicate; the AppImage itself
+                           is never touched
 
 Options:
   --json                   Machine-readable JSON on stdout (requires --yes
-                           for --integrate/--remove/--update/--remove-duplicate)
+                           for --integrate/--remove/--update/--remove-duplicate/--clean-menu)
   --yes | -y               Skip any interactive question
   --replace                On integrate name conflict, replace the already
                            integrated app instead of keeping both
@@ -209,6 +219,7 @@ COMMANDS = {
     'first-run-integrate': cmd_first_run_integrate,
     'verify-menu-entries': cmd_verify_menu_entries,
     'remove-duplicate': cmd_remove_duplicate,
+    'clean-menu': cmd_clean_menu,
 }
 
 

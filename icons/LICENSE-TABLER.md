@@ -12,6 +12,11 @@ Path in the upstream repository: `icons/outline/<name>.svg`
 
 Bundled icons: `cube-unfolded`, `plus`, `refresh`, `player-play`, `trash`, `arrow-up`, `cloud-download`, `settings`, `pin`.
 
+One file is NOT from upstream: `broom.svg` is hand-drawn for this plugin
+(no tabler icon of that name exists upstream) and follows the same stroke
+style; it is bundled with the plugin's own license rather than the MIT
+license above.
+
 ---
 
 MIT License

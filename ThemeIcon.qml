@@ -2,7 +2,8 @@ import QtQuick
 import Quickshell.Io
 
 // Tabler icon (icons/<name>.svg, MIT, see icons/LICENSE-TABLER.md) drawn in
-// any theme color.
+// any theme color. The one exception is icons/broom.svg, hand-drawn for this
+// plugin in the same stroke style.
 //
 // Qt's SVG rasterizer paints `currentColor` as black and has no hook to hand
 // it the surrounding QML color, so the bundled file is read at runtime
