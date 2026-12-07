@@ -6,14 +6,14 @@ export function run() {
   const settings = Model.parseSettingsJson(cap("settings.json"))
   check("settings ok", settings.ok === true)
   check("settings mapped", settings.settings.enabled === true
-    && settings.settings.intervalMinutes === 360 && settings.settings.delayMinutes === 5)
+    && settings.settings.intervalMinutes === 1500 && settings.settings.delayMinutes === 5)
 
-  // Tolerant defaults: missing/null keys fall back (360/5/on) instead of 0.
+  // Tolerant defaults: missing/null keys fall back (1500/5/on) instead of 0.
   const tolerantSettings = Model.parseSettingsJson(
     '{"schema_version":1,"settings":{"update_check_enabled":false,"update_check_interval_minutes":null}}')
   check("settings tolerant defaults", tolerantSettings.ok === true
     && tolerantSettings.settings.enabled === false
-    && tolerantSettings.settings.intervalMinutes === 360
+    && tolerantSettings.settings.intervalMinutes === 1500
     && tolerantSettings.settings.delayMinutes === 5)
 
   // Floors mirror --set-setting: interval min 15, delay min 0.
@@ -43,7 +43,7 @@ export function run() {
 
   Model.applySettings(settings.settings)
   check("applySettings stores", Model.state.settings.enabled === true
-    && Model.state.settings.intervalMinutes === 360 && Model.state.settings.delayMinutes === 5
+    && Model.state.settings.intervalMinutes === 1500 && Model.state.settings.delayMinutes === 5
     && Model.state.settings.defaultFolder === "~/Applications"
     && Model.state.settings.manageOutside === true
     && Model.state.settings.moveOnIntegrate === true)

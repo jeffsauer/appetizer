@@ -1068,7 +1068,7 @@ Current settings (defaults merged with `settings.json`).
 Real example output:
 
 ```json
-{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 360, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 1500, "update_check_delay_minutes": 5}}
 ```
 
 Plain text: one `key: value` line per setting.
@@ -1492,7 +1492,7 @@ it can be overridden with `appimages_default_folder` in `settings.json`
 | `manage_files_outside_default_folder` | `true` | List apps whose AppImage lives outside the managed folder |
 | `move_appimage_on_integration` | `true` | Delete the original file after integrating |
 | `update_check_enabled` | `true` | Master switch for the background update check (the service should not call `--fetch-updates` when false) |
-| `update_check_interval_minutes` | `360` | How often the service checks (minimum 15) |
+| `update_check_interval_minutes` | `1500` | How often the service checks (minimum 15) |
 | `update_check_delay_minutes` | `5` | Delay before the first check after startup |
 
 ## Fetch policies (issue #45)

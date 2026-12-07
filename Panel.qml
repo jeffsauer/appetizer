@@ -198,7 +198,7 @@ Panel {
   property bool pinned: false
   property bool settingsBusy: false
   property bool editEnabled: true
-  property int editInterval: 360
+  property int editInterval: 1500
   property int editDelay: 5
   property string editFolder: ""
   property bool editManageOutside: true

@@ -21,9 +21,9 @@ DEFAULT_MANAGE_OUTSIDE = True
 DEFAULT_MOVE_ON_INTEGRATION = True
 
 # Background update checks: enabled, first check 5 minutes after the
-# service starts, then every 6 hours.
+# service starts, then every 25 hours.
 DEFAULT_UPDATE_CHECK_ENABLED = True
-DEFAULT_UPDATE_CHECK_INTERVAL = 360
+DEFAULT_UPDATE_CHECK_INTERVAL = 1500
 DEFAULT_UPDATE_CHECK_DELAY = 5
 
 # update-check scheduling bounds enforced by --set-setting: 15 minutes is

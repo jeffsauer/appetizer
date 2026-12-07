@@ -18,7 +18,7 @@ _DEFAULTS = {
     'manage_files_outside_default_folder': constants.DEFAULT_MANAGE_OUTSIDE,
     'move_appimage_on_integration': constants.DEFAULT_MOVE_ON_INTEGRATION,
     # Background update checks: first check shortly after login, then
-    # every 6 hours by default.
+    # every 25 hours by default.
     'update_check_enabled': constants.DEFAULT_UPDATE_CHECK_ENABLED,
     'update_check_interval_minutes': constants.DEFAULT_UPDATE_CHECK_INTERVAL,
     'update_check_delay_minutes': constants.DEFAULT_UPDATE_CHECK_DELAY,
