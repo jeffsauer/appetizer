@@ -305,14 +305,19 @@ class JobWriter:
 
     def finish(self, status: str, message: str, new_version: str = None,
                downloaded_bytes: int = None, error: str = None,
-               force_quit: dict = None):
+               force_quit: dict = None, duplicates: dict = None):
         """Terminal rewrite: phase `done` or `error`.
 
         `force_quit` is the additive record of the processes that had to
         be closed for the update ({"count": int, "sigkill": bool}); it is
         written ONLY when something was actually closed, so a document
         that never touched a process keeps its original key set. No
-        schema key or phase value is added."""
+        schema key or phase value is added.
+
+        `duplicates` is the additive duplicate-menu-entry scan document
+        for the job that landed a release; it is written ONLY when the
+        scan ran (never fails the terminal document). No phase value is
+        added."""
         phase = 'error' if status == 'error' else 'done'
         with self._lock:
             self._doc['phase'] = phase
@@ -328,6 +333,8 @@ class JobWriter:
                 self._doc['force_quit'] = {'count': int(force_quit['count']),
                                            'sigkill': bool(
                                                force_quit['sigkill'])}
+            if duplicates:
+                self._doc['duplicates'] = duplicates
             if phase == 'done':
                 self._doc['progress'] = 1.0
         self._write()

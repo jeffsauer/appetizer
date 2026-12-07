@@ -18,6 +18,7 @@ from .envelope import (EXIT_OK, EXIT_USAGE, OperationError, UsageError, _ask,
                        _reject_unknown_options, _remove_flag_value,
                        _resolve_target, _runtime_block, _updates_state_key,
                        appimage_provider)
+from .verify_menu import duplicates_for_mutation
 
 
 def cmd_list_installed(args: list) -> int:
@@ -141,12 +142,17 @@ def cmd_remove(args: list) -> int:
 
     message = f'{el.file_path} was removed successfully'
     if json_output:
-        _print_json({
+        doc = {
             'schema_version': constants.JSON_SCHEMA_VERSION,
             'result': 'removed',
             'message': message,
             'app': _make_app_json(el),
-        })
+        }
+        # additive: the duplicate menu-entry scan (never raises)
+        dups = duplicates_for_mutation()
+        if dups is not None:
+            doc['duplicates'] = dups
+        _print_json(doc)
     else:
         print(message)
     return EXIT_OK

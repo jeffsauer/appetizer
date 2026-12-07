@@ -255,6 +255,16 @@ Item {
                 failedCount + " of " + total + " app(s) in " + parsed.folder
                 + " could not be integrated (see shell journal)")
             }
+            // Additive: the first-run sweep's duplicate menu-entry scan.
+            // Journal one warning per group; a clean scan stays quiet. The
+            // panel renders the authoritative list from the store. A clean
+            // verdict still re-stamps the store, hiding a stale verdict.
+            if (parsed.duplicates) {
+              if (Model.hasDuplicateGroups(parsed.duplicates)) {
+                journalDuplicates(parsed.duplicates)
+              }
+              Model.setDuplicates(parsed.duplicates)
+            }
           }
         } else {
           console.warn("appimage service: first-run integrate failed:",
@@ -262,6 +272,19 @@ Item {
         }
       })
     firstRunCtx = ctx && ctx.active ? ctx : null
+  }
+
+  // The additive duplicate-scan verdict in the first-run document or the
+  // async job document: journal one warning per group (the panel renders the
+  // authoritative list from the store). A clean scan or a missing verdict
+  // is a no-op, so a quiet scan stays quiet.
+  function journalDuplicates(duplicates) {
+    for (var i = 0; i < duplicates.duplicates.length; i++) {
+      var group = duplicates.duplicates[i]
+      console.warn("appimage service: duplicate menu entry —",
+        (group.name !== "" ? group.name : group.entries[0].path),
+        "(" + group.reason + ", " + group.entries.length + " entries)")
+    }
   }
 
   // ---- background job adoption ---------------------------------------------
@@ -346,6 +369,19 @@ Item {
           : (decision.message !== ""
               ? decision.message
               : name + " was updated"), 160))
+      // Additive: the duplicate menu-entry scan rides the terminal job
+      // document (same document the panel adopts for the row). Journal one
+      // warning per group, store the verdict for the panel, and announce
+      // once. A clean scan stays quiet but re-stamps the store.
+      if (decision.duplicates) {
+        if (Model.hasDuplicateGroups(decision.duplicates)) {
+          journalDuplicates(decision.duplicates)
+          notifyDesktop("Duplicate menu entries",
+            Model.formatCount(decision.duplicates.duplicates.length,
+              "%1 duplicate menu entry group(s) — open the AppImage panel to review"))
+        }
+        Model.setDuplicates(decision.duplicates)
+      }
     } else if (state === "error") {
       var why = decision.errorText !== "" ? decision.errorText : decision.message
       notifyDesktop("AppImage update failed",

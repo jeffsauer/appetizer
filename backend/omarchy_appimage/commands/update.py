@@ -22,6 +22,7 @@ from .envelope import (EXIT_OK, EXIT_USAGE, OperationError, UsageError, _ask_clo
                        _remove_flag_value, _resolve_target,
                        _running_app_prompt, _updates_state_key,
                        appimage_provider)
+from .verify_menu import duplicates_for_mutation
 
 def _retire_update_verdict(el):
     """Drop this app's pending verdict from the record.
@@ -424,14 +425,19 @@ def cmd_update(args: list) -> int:
                             f'{result.status!r}')
 
     if json_output:
-        _print_json({
+        doc = {
             'schema_version': constants.JSON_SCHEMA_VERSION,
             'result': 'updated',
             'message': result.message,
             'app': _make_app_json(result.el, manager=result.manager,
                                      pending=pending),
             'downloaded_bytes': result.downloaded_bytes,
-        })
+        }
+        # additive: the duplicate menu-entry scan (never raises)
+        dups = duplicates_for_mutation()
+        if dups is not None:
+            doc['duplicates'] = dups
+        _print_json(doc)
     else:
         print(result.message)
     return EXIT_OK

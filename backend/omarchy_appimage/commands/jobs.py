@@ -20,6 +20,7 @@ from .. import constants, extractor, janitor, jobs
 from .envelope import (EXIT_ERROR, EXIT_OK, OperationError, _make_app_json,
                        _print_json, _resolve_target, _running_app_prompt,
                        _updates_state_key, appimage_provider)
+from .verify_menu import duplicates_for_mutation
 
 
 _JOB_HANDSHAKE_TIMEOUT_SECONDS = 10
@@ -199,10 +200,13 @@ def _finish_job_document(writer, result: UpdateResult) -> int:
     """Map a completed run_update to its terminal job document (same
     verdicts, fail closed, as cmd_update's output branches)."""
     if result.status == 'updated':
+        # additive: the duplicate menu-entry scan (never raises)
+        dups = duplicates_for_mutation()
         writer.finish('updated', message=result.message,
                       new_version=result.el.version,
                       downloaded_bytes=result.downloaded_bytes,
-                      force_quit=result.force_quit)
+                      force_quit=result.force_quit,
+                      duplicates=dups)
         return EXIT_OK
     if result.status == 'up-to-date':
         # A document that applied nothing must never say the app was

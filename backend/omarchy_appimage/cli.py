@@ -67,6 +67,9 @@ from .commands.settings import (FALSE_WORDS, TRUE_WORDS, _parse_bool_word,
                                 cmd_set_update_source, cmd_settings)
 from .commands.first_run import (cmd_first_run_integrate,
                                  first_run_sentinel_path)
+from .commands.verify_menu import (cmd_verify_menu_entries,
+                                   cmd_remove_duplicate,
+                                   duplicates_for_mutation, scan_duplicates)
 # shared singletons the tests reach through this facade
 from . import janitor
 from .provider import InternalError
@@ -149,10 +152,22 @@ Commands:
                            re-scan). Already integrated files are skipped;
                            per-file failures are reported in the JSON
                            document, never raised
+  --verify-menu-entries  List the duplicate AppImage menu entries (same
+                           display Name or same AppImage target) found
+                           under the user's applications directory. Pure
+                           scan: never deletes anything, never fails a
+                           mutation. Adds the additive `duplicates` key to
+                           every mutating verb's JSON document as well
+  --remove-duplicate ... Trash exactly one duplicate entry the scan
+                           reported: the .desktop file, and — only when
+                           plugin-owned — its .icons/ icon and apps.ini
+                           record. The AppImage itself is never touched,
+                           nor any other entry. An entry a live update job
+                           owns is refused, like --remove
 
 Options:
   --json                   Machine-readable JSON on stdout (requires --yes
-                           for --integrate/--remove/--update)
+                           for --integrate/--remove/--update/--remove-duplicate)
   --yes | -y               Skip any interactive question
   --replace                On integrate name conflict, replace the already
                            integrated app instead of keeping both
@@ -192,6 +207,8 @@ COMMANDS = {
     'settings': cmd_settings,
     'set-setting': cmd_set_setting,
     'first-run-integrate': cmd_first_run_integrate,
+    'verify-menu-entries': cmd_verify_menu_entries,
+    'remove-duplicate': cmd_remove_duplicate,
 }
 
 

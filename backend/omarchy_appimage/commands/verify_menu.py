@@ -1,0 +1,554 @@
+# verify_menu.py — the duplicate menu-entry scan and the single-entry removal.
+# Released under the GNU GPL-3.0 — see the repo's LICENSE for terms.
+#
+# Why this exists: every integrate copies a .desktop entry into the user's
+# applications directory, and a user-managed entry may be written by hand
+# or by another tool for the same app. Two entries for one app is what the
+# desktop menu shows twice, so the plugin verifies after every mutation
+# (integrate / update / remove / the first-run sweep) and reports the
+# duplicates it finds. The scan is pure: it reads only the applications
+# directory and json-parses the entries, never writes anything, never
+# deletes anything, and never fails a mutation — it is additive to the
+# mutation's own document (`duplicates`), or a quiet result of the
+# --verify-menu-entries verb.
+#
+# Scope: AppImage-derived entries only — a desktop entry whose TryExec or
+# Exec carries a .appimage path, or which carries the plugin's
+# X-AppImage-Name key. A hand-copied non-AppImage entry is never touched
+# by the scan. Duplicate criteria: same display Name OR same Exec/TryExec
+# AppImage target (a group reports how it matches: same-name, same-target
+# or same-name+same-target). A version-suffixed Name ("TextureCraft" vs
+# "TextureCraft (0.6.1)") is a DIFFERENT name and is never flagged.
+#
+# Removal is a separate, explicit verb: --remove-duplicate trashes exactly
+# one entry the scan reported. It never touches the AppImage file itself,
+# never touches the other entries in its group (the user picks which to
+# drop), and refuses to remove an entry a live update job owns.
+
+import json
+import logging
+import os
+import re
+import shlex
+import stat
+import sys
+import types
+
+from .. import constants, jobs, settings, trash
+from ..desktop_entry import DesktopEntry
+from ..ini_config import Config
+from .envelope import (EXIT_OK, EXIT_USAGE, OperationError, UsageError,
+                       _ask, _print_json, _reject_unknown_options,
+                       _remove_flag_value, appimage_provider)
+
+# An entry that cannot be classified (unreadable, not a regular file, a
+# botched parse) is counted as skipped, never raised: the scan must answer
+# for the files it can read even when one is broken.
+
+
+def _normalize_name(name):
+    """Display-name comparison key: case-insensitive, whitespace-collapsed."""
+    return re.sub(r'\s+', ' ', (name or '').strip().lower())
+
+
+def _normalize_target(raw):
+    """A target comparable across spellings: tilde-expanded and absolute,
+    never cwd-dependent. A relative target stays untouched — two entries
+    pointing at the same relative file are still compared as strings."""
+    raw = (raw or '').strip()
+    if not raw:
+        return ''
+    if raw.startswith('~'):
+        raw = os.path.expanduser(raw)
+    if os.path.isabs(raw):
+        return os.path.normpath(raw)
+    return raw
+
+
+def _image_target(entry):
+    """The .appimage file an entry points at, or ''.
+
+    TryExec first (the raw path, no argv to parse), then the Exec line —
+    an env-prefixed Exec is split with shlex so a quoted path survives.
+    """
+    try:
+        tryexec = entry.getTryExec() or ''
+    except Exception:
+        tryexec = ''
+    if tryexec.strip():
+        cand = tryexec.strip()
+        if cand.lower().endswith('.appimage'):
+            return cand
+    try:
+        exec_text = entry.getExec() or ''
+    except Exception:
+        exec_text = ''
+    if not exec_text:
+        return ''
+    try:
+        tokens = shlex.split(exec_text, posix=True)
+    except ValueError:
+        tokens = exec_text.split()
+    for token in tokens:
+        if token.lower().endswith('.appimage'):
+            return token
+    # Fallback for a botched quoting in Exec: the last .appimage-suffixed
+    # run of non-space characters.
+    matches = re.findall(r"[^\s'\";&|]+\.appimage", exec_text, re.IGNORECASE)
+    if matches:
+        return matches[-1]
+    return ''
+
+
+def _entry_kind(entry, exec_text):
+    """'plugin' when the entry is (at least partly) the plugin's own: it
+    carries the plugin's X-AppImage-Name marker, or its Exec routes through
+    the plugin backend. Everything else is a user entry."""
+    if (entry.get('X-AppImage-Name') or '').strip():
+        return 'plugin'
+    if exec_text and '/backend/main.py' in exec_text.lower():
+        return 'plugin'
+    return 'user'
+
+
+def _collect_entries(applications_dir):
+    """Read every top-level *.desktop in `applications_dir`.
+
+    Returns (entries, skipped): entries are AppImage-derived, normalized
+    {path, name, execTarget, kind} dicts; skipped is [{path, error}].
+
+    Never raises for a broken entry; only a directory that cannot be
+    listed or walked is a typed failure (the caller decides whether that
+    is fatal — the scan itself is best-effort, the mutation never dies on it).
+    """
+    entries = []
+    skipped = []
+    try:
+        names = sorted(os.listdir(applications_dir))
+    except OSError as e:
+        raise OperationError(f'cannot read the user applications folder '
+                             f'{applications_dir}: {e}') from e
+
+    for name in names:
+        if not name.lower().endswith('.desktop'):
+            continue
+        path = os.path.join(applications_dir, name)
+        try:
+            st = os.lstat(path)
+        except OSError as e:
+            skipped.append({'path': path, 'error': str(e)})
+            continue
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            skipped.append({'path': path, 'error': 'not a regular file'})
+            continue
+        try:
+            entry = DesktopEntry(path)
+        except Exception as e:
+            skipped.append({'path': path, 'error': str(e)})
+            continue
+        try:
+            exec_text = entry.getExec() or ''
+        except Exception:
+            exec_text = ''
+        target = _image_target(entry)
+        if not target and not (entry.get('X-AppImage-Name') or '').strip():
+            # Outside the AppImage-derived scope: never a duplicate candidate.
+            continue
+        entries.append({
+            'path': path,
+            'name': (entry.getName() or '').strip(),
+            'execTarget': _normalize_target(target) if target else '',
+            'kind': _entry_kind(entry, exec_text),
+        })
+
+    entries.sort(key=lambda e: e['path'])
+    return entries, skipped
+
+
+def _group_entries(entries):
+    """Union-find over the entries: two entries are in the same group when
+    they share a display Name OR a target. A group with < 2 entries is not
+    a duplicate. The reason reflects the strongest uniform keys the group
+    shares; a chain that yields no uniform key reports 'mixed'."""
+    n = len(entries)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_name = {}
+    for i, e in enumerate(entries):
+        key = _normalize_name(e['name'])
+        if key:
+            by_name.setdefault(key, []).append(i)
+    for idxs in by_name.values():
+        for i in idxs[1:]:
+            union(idxs[0], i)
+
+    by_target = {}
+    for i, e in enumerate(entries):
+        if e['execTarget']:
+            by_target.setdefault(e['execTarget'], []).append(i)
+    for idxs in by_target.values():
+        for i in idxs[1:]:
+            union(idxs[0], i)
+
+    groups_by_root = {}
+    for i in range(n):
+        groups_by_root.setdefault(find(i), []).append(i)
+
+    groups = []
+    for idxs in groups_by_root.values():
+        if len(idxs) < 2:
+            continue
+        group = [entries[i] for i in idxs]
+        group.sort(key=lambda e: e['path'])
+        names = set(_normalize_name(e['name']) for e in group) - {''}
+        targets = set(e['execTarget'] for e in group) - {''}
+        if len(names) == 1 and len(targets) == 1:
+            reason = 'same-name+same-target'
+        elif len(names) == 1:
+            reason = 'same-name'
+        elif len(targets) == 1:
+            reason = 'same-target'
+        else:
+            reason = 'mixed'
+        group_name = next(iter(names)) if len(names) == 1 else ''
+        group_target = next(iter(targets)) if len(targets) == 1 else ''
+        # The display name of the first agreeing entry, never the key.
+        display_name = ''
+        if len(names) == 1:
+            for e in group:
+                if _normalize_name(e['name']) == group_name:
+                    display_name = e['name']
+                    break
+        groups.append({
+            'reason': reason,
+            'name': display_name,
+            'execTarget': group_target,
+            'entries': group,
+        })
+
+    groups.sort(key=lambda g: (g['execTarget'] or g['name'],
+                               g['entries'][0]['path']))
+    return groups
+
+
+def scan_duplicates():
+    """The pure duplicate scan: reads the user applications directory and
+    reports every AppImage-derived entry group that duplicates another.
+
+    Never raises for a broken entry; raises OperationError ONLY when the
+    directory cannot be listed (a missing directory is a clean empty scan).
+    Never deletes anything. Returns the JSON-shaped dict."""
+    applications_dir = constants.user_applications_dir()
+    if not os.path.isdir(applications_dir):
+        return {
+            'schema_version': constants.JSON_SCHEMA_VERSION,
+            'result': 'clean',
+            'checked': 0,
+            'skipped': [],
+            'duplicates': [],
+        }
+
+    entries, skipped = _collect_entries(applications_dir)
+    groups = _group_entries(entries)
+    return {
+        'schema_version': constants.JSON_SCHEMA_VERSION,
+        'result': 'duplicates' if groups else 'clean',
+        'checked': len(entries),
+        'skipped': skipped,
+        'duplicates': groups,
+    }
+
+
+def duplicates_for_mutation():
+    """Best-effort scan for a mutation verb's JSON document.
+
+    Returns the scan document, or None when the scan itself could not run
+    (the applications directory is unreadable): callers merge it under the
+    additive `duplicates` key and nothing more. Never raises, never fails
+    the mutation it rides."""
+    try:
+        return scan_duplicates()
+    except Exception as e:
+        logging.warning('duplicate menu-entry scan failed: %s', e)
+        return None
+
+
+def _record_for_entry(entry_path):
+    """The apps.ini record whose desktop_file_path is `entry_path`
+    (realpath-compared), or None. Plugin-owned entries are the ones with a
+    record — a hand-written user entry never has one."""
+    try:
+        want = os.path.realpath(entry_path)
+    except OSError:
+        return None
+    for _section_key, rec in Config.iter_app_records():
+        dp = rec.get('desktop_file_path', '')
+        if not dp:
+            continue
+        try:
+            if os.path.realpath(dp) == want:
+                return rec
+        except OSError:
+            continue
+    return None
+
+
+def _resolve_duplicate_entry(target):
+    """Resolve a --remove-duplicate target to an entry the scan would
+    report (AppImage-derived), or raise UsageError.
+
+    Precedent of envelope._resolve_target, but scoped to the scan:
+    1. exact path (or anything the applications-dir scan sees as the path)
+    2. desktop id — the basename with or without the .desktop suffix
+    3. case-insensitive display name
+    """
+    applications_dir = constants.user_applications_dir()
+    entries, _skipped = _collect_entries(applications_dir)
+    target = (target or '').strip()
+    if not target:
+        raise UsageError('missing argument: --remove-duplicate <target>')
+
+    wanted_id = target[:-8] if target.lower().endswith('.desktop') else target
+
+    for e in entries:
+        if e['path'] == target:
+            return e
+    for e in entries:
+        if os.path.basename(e['path']) == wanted_id + '.desktop':
+            return e
+    for e in entries:
+        if _normalize_name(e['name']) == _normalize_name(target):
+            return e
+    raise OperationError(
+        f'no AppImage-derived menu entry {target!r} found '
+        f'(see --verify-menu-entries for the current duplicates)')
+
+
+def _trash_file(path, force_delete):
+    """Trash one file (delete when --delete). Mirrors provider_uninstall."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+        logging.warning('refusing to remove non-regular path: %s', path)
+        return False
+    if force_delete:
+        os.remove(path)
+        return True
+    try:
+        trash.send_to_trash(path)
+        return True
+    except Exception as e:
+        logging.warning('Trashing %s failed (%s); removing it instead...',
+                        path, e)
+        try:
+            os.remove(path)
+            return True
+        except OSError:
+            return False
+
+
+def _plugin_icon_candidates(entry_path, record):
+    """The icon file a plugin-owned entry may have: the path recorded at
+    install time, or anything inside the managed-folder .icons tree whose
+    stem matches this desktop's id. Anything else is the user's business."""
+    default_folder = os.path.realpath(
+        appimage_provider._get_appimages_default_destination_path())
+    recorded = (record or {}).get('icon_path') or ''
+    candidates = []
+    if recorded:
+        candidates.append(recorded)
+    stem = os.path.splitext(os.path.basename(entry_path))[0]
+    icons_dir = os.path.join(default_folder, '.icons')
+    if os.path.isdir(icons_dir):
+        try:
+            for name in os.listdir(icons_dir):
+                if os.path.splitext(name)[0] == stem:
+                    candidates.append(os.path.join(icons_dir, name))
+        except OSError:
+            pass
+    for candidate in candidates:
+        try:
+            st = os.lstat(candidate)
+            if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def cmd_verify_menu_entries(args):
+    """--verify-menu-entries [--json] — the pure scan verb.
+
+    Never raises for broken entries (they are reported in `skipped`); the
+    only typed failure is an unreadable applications directory (exit 1).
+    Always exits 0 on a completed scan, whatever the result."""
+    _reject_unknown_options(args, {'--json'})
+    json_output = '--json' in args
+    doc = scan_duplicates()
+    if json_output:
+        _print_json(doc)
+        return EXIT_OK
+
+    print(f'Checked {doc["checked"]} AppImage-derived menu entry/entries; '
+          f'{len(doc["duplicates"])} duplicate group(s)')
+    for group in doc['duplicates']:
+        print()
+        if group['name']:
+            print(f'  {group["name"]} ({group["reason"]}):')
+        else:
+            print(f'  {group["reason"]}:')
+        for entry in group['entries']:
+            print(f'    - {entry["path"]} ({entry["kind"]})')
+    if doc['skipped']:
+        print()
+        for record in doc['skipped']:
+            print(f'  skipped {record["path"]}: {record["error"]}')
+    return EXIT_OK
+
+
+def cmd_remove_duplicate(args):
+    """--remove-duplicate <target> [--yes|--json] [--delete]
+
+    Trashes exactly one entry the scan reported. Never touches the AppImage
+    file, other entries, or any record not owned by this entry; a plugin-
+    owned entry also loses its .icons/ icon and its apps.ini record.
+
+    --json requires --yes (no interactive prompts). Any other ---prefixed
+    argument is a usage error."""
+    _reject_unknown_options(args, {'--json', '--yes', '-y', '--delete'})
+    json_output = '--json' in args
+    assume_yes = ('-y' in args) or ('--yes' in args)
+    force_delete = '--delete' in args
+
+    if json_output and not assume_yes:
+        _print_json({
+            'schema_version': constants.JSON_SCHEMA_VERSION,
+            'result': 'error',
+            'error': '--json mode requires --yes (no interactive prompts)',
+        })
+        return EXIT_USAGE
+
+    positional = _remove_flag_value(args, ['--json', '--yes', '-y',
+                                           '--delete'])
+    if not positional:
+        raise UsageError('missing argument: --remove-duplicate <target>')
+    target = positional[0]
+
+    entry = _resolve_duplicate_entry(target)
+    entry_path = entry['path']
+
+    record = _record_for_entry(entry_path)
+    plugin_owned = record is not None
+
+    # An entry a live update job owns must never be removed underneath it
+    # (the same refusal --remove makes): refuse early, nothing is deleted.
+    if plugin_owned:
+        desktop_id = os.path.basename(entry_path)
+        try:
+            active = jobs.active_job(desktop_id)
+        except Exception as e:
+            logging.warning('could not read the active job: %s', e)
+            active = None
+        if active is not None:
+            raise OperationError(
+                f'{entry_path} is being updated by a running job '
+                f'(pid {active.get("pid")}); refusing to remove it')
+        try:
+            held = jobs.claim_held(desktop_id)
+        except Exception:
+            held = False
+        if held:
+            raise OperationError(
+                f'{entry_path} is being updated right now; refusing to '
+                f'remove it')
+
+    if not assume_yes:
+        print(f'The following menu entry would be removed:')
+        print(f'  {entry_path}')
+        print(f'  {entry["name"] or "(no display name)"}'
+              f' ({entry["kind"]})')
+        q = 'Remove this menu entry?'
+        if force_delete:
+            q += ' This action is irreversible'
+        ans = _ask(f'{q} (y/N)', ['y', 'Y', 'n', 'N'])
+        if ans.lower() != 'y':
+            return EXIT_OK
+
+    removed_files = []
+
+    def _trash(path):
+        ok = _trash_file(path, force_delete)
+        if ok:
+            removed_files.append(path)
+        return ok
+
+    # 1) the .desktop file itself — always.
+    if not _trash(entry_path):
+        raise OperationError(f'could not remove {entry_path}')
+
+    # 2) icon + record, plugin-owned entries only: the icon is either the
+    #    path recorded at install time or an entry inside the managed
+    #    folder's .icons tree with a matching stem; the record goes with
+    #    the entry (no orphan records).
+    icon = None
+    icon_deleted = False
+    if plugin_owned:
+        candidate = _plugin_icon_candidates(entry_path, record)
+        if candidate and _trash(candidate):
+            icon = candidate
+            icon_deleted = True
+
+    record_deleted = False
+    if plugin_owned:
+        try:
+            # The record lives under the md5 of the recorded AppImage path;
+            # a pseudo-element with that path is what delete_app_config
+            # wants. The AppImage itself stays untouched.
+            appimage_path = record.get('appimage_path') or record.get(
+                'file_path') or ''
+            if appimage_path:
+                pseudo = types.SimpleNamespace(file_path=appimage_path)
+                Config.delete_app_config(pseudo)
+                record_deleted = True
+        except Exception as e:
+            logging.warning('could not delete the apps.ini record for %s: %s',
+                            entry_path, e)
+
+    message = f'{entry_path} was removed successfully'
+    if json_output:
+        doc = {
+            'schema_version': constants.JSON_SCHEMA_VERSION,
+            'result': 'removed',
+            'message': message,
+            'entry': {
+                'path': entry_path,
+                'name': entry['name'],
+                'kind': entry['kind'],
+            },
+            'removed': removed_files,
+            'icon_deleted': icon_deleted,
+            'record_deleted': record_deleted,
+        }
+        if force_delete:
+            doc['deleted_permanently'] = True
+        _print_json(doc)
+    else:
+        print(message)
+        if icon_deleted:
+            print(f'  icon removed: {icon}')
+        if record_deleted:
+            print('  its integration record was removed (the AppImage itself was left untouched)')
+    return EXIT_OK

@@ -325,6 +325,100 @@ document-only guard would let a removal uninstall the file the updater is
 about to replace, and `commit_install` would then resurrect the app after it
 was reported removed.
 
+### Duplicate menu-entry scan (additive)
+
+Every mutation verb — `--integrate`, `--remove`, `--update`, `--first-run-integrate`
+(and the terminal `done` job document of an async update) — ends its success
+document with an **additive `duplicates` key**: a scan of the user's
+desktop-entry pool for duplicate menu entries, so a scan runs at the moment
+the user is most likely to have created the duplicates (by integrating an
+AppImage, removing one, or updating one).
+
+**Scope.** Only AppImage-derived entries are considered: an entry whose
+`TryExec` or `Exec` carries an `.appimage` path, or which carries an
+`X-AppImage-Name` key (any entry that is not AppImage-derived is ignored —
+the panel never deletes or reports on a foreign entry). `.desktop` files
+that cannot be read at all are counted in `skipped` (never fatal); an
+unreadable applications directory makes the standalone verb an operation
+error but leaves the mutation path quiet.
+
+**Duplicate criteria.** Entries whose display `Name` are equal (case-insensitive,
+whitespace-collapsed) **or** whose AppImage target are equal (same resolved
+`.appimage` path, tilde-expanded and made absolute) are grouped together.
+Version-suffixed names are distinct keys and never flag each other: `Name`
+`Foo (v1.0)` and `Foo (v2.0)` are not duplicates (they coexist by design).
+A group's reason reports the union of both keys, from `same-name` /
+`same-target` / `same-name+same-target` (all entries share both keys) or
+`mixed`.
+
+**Report, never delete.** The scan never deletes or modifies anything.
+An empty scan (nothing found, or nothing to consider) reports
+`result: "clean"`; a non-empty scan reports `result: "duplicates"` with the
+groups. The QML layer surfaces the verdict (a card plus one notification
+when an async update lands a release with duplicates) and offers **per-entry
+removal** through `--remove-duplicate` — the human picks which entry to
+drop; a group is never removed wholesale.
+
+The scan rides the mutation's **own** JSON document (an additive key,
+`schema_version` stays 1) — the mutation verbs do not get a second scan,
+and `--verify-menu-entries` is the standalone form of the same scan.
+
+### `--verify-menu-entries [--json]`
+
+The pure scan: no side effects of any kind. Output is the same document
+shape the mutation documents carry:
+
+```json
+{"schema_version": 1, "result": "clean" | "duplicates", "checked": <int>, "skipped": [{"path": "<abs>", "error": "<message>"}], "duplicates": [{"reason": "same-name" | "same-target" | "same-name+same-target" | "mixed", "name": "<group name>", "execTarget": "<resolved .appimage path>", "entries": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}]}
+```
+
+- `checked` is the number of readable AppImage-derived entries considered.
+- `skipped` is the list of AppImage-derived entries that could not be read
+  (kept with their error so a broken file is visible, never fatal).
+- `duplicates` is an empty list on a clean scan; each entry carries
+  `reason` / `name` / `execTarget` / `entries`. Each entry's `kind` is
+  `plugin` when the entry is owned by an integration record (or carries
+  the plugin's marker, `X-AppImage-Name`, or the plugin's `main.py` path)
+  and `user` otherwise. Entries are sorted by path; groups are sorted by
+  exec target (then name, then first entry path).
+- An applications directory that does not exist at all reports a clean
+  empty scan (`checked: 0`); a directory that exists but is not readable
+  is a typed operation error (exit 1, JSON error document).
+- Plain text (no `--json`): the counts, then one block per group — the
+  group's display name (or reason) and one line per entry.
+
+### `--remove-duplicate <target> [--yes] [--delete] [--json]`
+
+Trashes exactly one entry the scan reported. `<target>` is the entry's
+absolute `.desktop` path, its desktop id (with or without `.desktop`), or
+its display name (case-insensitive) of a scan-reported entry. Removal is
+exactly:
+
+1. the `.desktop` file itself — always;
+2. for a plugin-owned entry (one carrying `X-AppImage-Name` or an
+   `apps.ini` record whose `desktop_file_path` resolves to it): the plugin-
+   owned icon the entry points at (the recorded `icon_path`, or any
+   `.icons/` candidate with a matching stem) and the entry's `apps.ini`
+   record;
+
+and **nothing else** — never the AppImage file, never the group's other
+entries, never any unrelated record. `--delete` removes the files
+permanently instead of trashes them (irreversible).
+
+Refused (nothing is deleted, exit 1, JSON error document) while a live
+update job owns a plugin-owned entry — the same refusal `--remove` makes,
+so a remove can never land under a job that is about to replace the file.
+An interactive terminal is offered the same two-click-style confirmation
+as `--remove` (`--yes` / `-y` or `--json` skips it); `--json` without
+`--yes` is a usage error (exit 2).
+
+Plain text (no `--json`): one line naming the removed entry. The JSON
+document carries `result: "removed"`, the `entry` (path / name / kind),
+`removed` (the files that were actually trashed), `icon_deleted` and
+`record_deleted` (true only when the action actually happened — an icon
+that could not be removed or is missing leaves `icon_deleted` false, and
+same for `record_deleted`).
+
 ### `--list-updates [--json]`
 
 Checks every installed app that has an update source (custom config or
@@ -462,10 +556,11 @@ byte is downloaded.
   usage text, dispatch table and main, and re-exporting every moved name
   so `omarchy_appimage.cli.<name>` stays the public import surface).
 
-Real example output (success):
+Real example output (success) — the `duplicates` key (see *Duplicate menu-
+entry scan*) is **additive** and present on every mutation document:
 
 ```json
-{"schema_version": 1, "result": "updated", "message": "/home/user/Applications/neovim.appimage was updated successfully", "app": {"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": null, "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}, "downloaded_bytes": 10996237}
+{"schema_version": 1, "result": "updated", "message": "/home/user/Applications/neovim.appimage was updated successfully", "app": {"name": "Neovim", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": null, "manager": null, "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}, "downloaded_bytes": 10996237, "duplicates": {"result": "clean", "checked": 2, "skipped": [], "duplicates": []}}
 ```
 
 Real example output (up-to-date):
@@ -565,6 +660,7 @@ refresh at least every 2 s (`JOB_HEARTBEAT_INTERVAL_SECONDS`).
 | `status` | string or null | Terminal result: `updated` / `up-to-date` / `skipped-running` / `error`; `null` while running |
 | `new_version` | string or null | Installed release (`updated` jobs) |
 | `error` | string or null | Error text (`error` jobs); the traceback tail goes to the log, never into the document |
+| `duplicates` | object or absent | **Additive** duplicate menu-entry scan document (see *Duplicate menu-entry scan*) — written on the terminal `done` document whenever the scan ran for this job (a clean scan is the truthy `result: "clean"` document and is written; the key is absent only when the scan itself could not run — an unreadable applications directory). Written alongside `force_quit`; absent on `error` documents and every other document. Read-side, a document without the key reports a null verdict |
 | `force_quit` | object or absent | **Additive** record of the running-app grant: `{"count": n, "sigkill": bool}` — how many processes this job signalled and whether any needed `SIGKILL`. Present **only** when the job actually closed something (`--kill-running`, or the consented question); absent in every other document, including a granted job that found nothing to close **and every `up-to-date` document** (nothing was applied, so no close can be claimed — the finishing writer drops a stale record). `count` is the whole job's: the processes signalled by the job-start quit plus those the pre-replace re-check had to close, i.e. every pid that got a `SIGTERM`/`SIGKILL`, not just the ones still alive at the end. The record is written on **terminal `error` documents too** — a job that closed the app and then failed is exactly the case where the user needs to know. The field never changes `status`, `phase` or `schema_version`, and the CLI's `--json` result does not carry it; when it is present the panel's banner appends its closed-app clause (`Model.js` `jobDoneBanner` for `updated`, `jobErrorBanner` for `error`), and a `sigkill: true` picks the force-quit wording over the plain close wording |
 
 **Liveness rule:** a job is **ACTIVE** if and only if its phase is
@@ -940,6 +1036,20 @@ Real example output:
 {"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/Applications", "manage_files_outside_default_folder": true, "move_appimage_on_integration": true, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
 ```
 
+### `--remove-duplicate <target> --yes --json` (success)
+
+```json
+{"schema_version": 1, "result": "removed", "message": "<path> was removed successfully", "entry": {"path": "<abs .desktop path>", "name": "<display name>", "kind": "plugin" | "user"}, "removed": ["<abs>", ...], "icon_deleted": bool, "record_deleted": bool}
+```
+
+`removed` lists the files that were actually trashed (or deleted with
+`--delete`); the AppImage itself is never in that list — it is never
+touched. `icon_deleted` and `record_deleted` report the plugin-owned-entry
+extras and are `true` only when the action actually happened: an icon that
+could not be removed (or that is missing) leaves `icon_deleted` false,
+and a record that could not be deleted leaves `record_deleted` false.
+Both are `false` for a user entry.
+
 ### `--first-run-integrate [--json]`
 
 The one-shot first-run sweep: integrates every AppImage found directly in
@@ -996,13 +1106,13 @@ integrated app and one `!` line per failed app.
 | Option | Meaning |
 |---|---|
 | `--json` | Machine-readable JSON on stdout (see schemas below) |
-| `--yes` / `-y` | Skip interactive confirmation (required with `--json` for `--integrate` / `--remove` / `--update`) |
+| `--yes` / `-y` | Skip interactive confirmation (required with `--json` for `--integrate` / `--remove` / `--update` / `--remove-duplicate`) |
 | `--replace` | Replace the conflicting app instead of keeping both (integrate) |
 | `--keep-both` | Keep the old version when updating |
 | `--force` | Replace the AppImage even while the app is running, without closing it |
 | `--kill-running` | On `--update` / `--update --async`: close the running app instead of skipping it — the flag is the consent, no question is asked (see `--update`). Ignored by `--keep-both`, which installs beside the running file and closes nothing |
 | `--async` | With `--update`: run the whole update as a detached background job and report `job-started` immediately (see the `--update --async` section) |
-| `--delete` | Bypass the trash (irreversible) |
+| `--delete` | Bypass the trash (irreversible) — `--remove` / `--remove-duplicate` |
 | `--help` / `-h` | Usage text, exit 0 |
 
 Every verb validates its own option set. An option it does not document is a
@@ -1172,10 +1282,14 @@ Empty list:
 ### `--integrate <path> --yes --json` (success)
 
 ```json
-{"schema_version": 1, "result": "integrated", "message": "<path> was integrated successfully", "app": <app>}
+{"schema_version": 1, "result": "integrated", "message": "<path> was integrated successfully", "app": <app>, "duplicates": <duplicates-document>}
 ```
 
 Other `result` values: `already-integrated` (exit 0, app unchanged).
+
+The `duplicates` key (see *Duplicate menu-entry scan*) is **additive** and
+present on every mutation document: it rides next to `app`/`result` and
+never changes either.
 
 ### `--preview-integrate <path-or-url> --json`
 
@@ -1202,14 +1316,20 @@ Real example output (local file):
 ### `--remove <target> --yes --json` (success)
 
 ```json
-{"schema_version": 1, "result": "removed", "message": "<path> was removed successfully", "app": <app>}
+{"schema_version": 1, "result": "removed", "message": "<path> was removed successfully", "app": <app>, "duplicates": <duplicates-document>}
 ```
+
+The `duplicates` key (see *Duplicate menu-entry scan*) is **additive**.
 
 ### `--first-run-integrate [--json]`
 
 ```json
-{"schema_version": 1, "result": "done" | "skipped", "first_run": true|false, "folder": "<managed folder>", "summary": {"total": <int>, "integrated": <int>, "skipped": <int>, "failed": <int>}, "integrated": [{"file_path": "<abs>", "name": "<desktop Name>", "desktop_file_path": "<abs .desktop path>"}], "already_integrated": [{"file_path": "<abs>", "name": "<desktop Name>"}], "failed": [{"file_path": "<abs>", "error": "<message>"}]}
+{"schema_version": 1, "result": "done" | "skipped", "first_run": true|false, "folder": "<managed folder>", "summary": {"total": <int>, "integrated": <int>, "skipped": <int>, "failed": <int>}, "integrated": [{"file_path": "<abs>", "name": "<desktop Name>", "desktop_file_path": "<abs .desktop path>"}], "already_integrated": [{"file_path": "<abs>", "name": "<desktop Name>"}], "failed": [{"file_path": "<abs>", "error": "<message>"}], "duplicates": <duplicates-document>}
 ```
+
+The `duplicates` key (see *Duplicate menu-entry scan*) is **additive** and
+present on the first-run document (the sweep runs its scan after the
+sentinel is written, never gating the sentinel).
 
 Real example output (scan with one integration and one skip):
 
@@ -1222,6 +1342,26 @@ Sentinel-present no-op:
 ```json
 {"schema_version": 1, "result": "skipped", "first_run": false, "folder": "/home/user/Applications", "summary": {"total": 0, "integrated": 0, "skipped": 0, "failed": 0}, "integrated": [], "already_integrated": [], "failed": []}
 ```
+
+### Duplicate menu-entry scan document (additive `duplicates` key)
+
+The scan document (see *Duplicate menu-entry scan* above) — the exact shape
+of the additive `duplicates` key on every mutation document, and the full
+output of `--verify-menu-entries --json`:
+
+```json
+{"schema_version": 1, "result": "clean" | "duplicates", "checked": <int>, "skipped": [{"path": "<abs>", "error": "<message>"}], "duplicates": [{"reason": "same-name" | "same-target" | "same-name+same-target" | "mixed", "name": "<display name>" | "", "execTarget": "<resolved .appimage path>" | "", "entries": [{"path": "<abs>", "name": "<display name>", "execTarget": "<resolved .appimage path>", "kind": "plugin" | "user"}]}]}
+```
+
+- `checked` — readable AppImage-derived entries considered.
+- `skipped` — AppImage-derived entries that could not be read (kept with their error; never fatal).
+- `duplicates` — an empty list on a clean scan. Each group carries `reason`
+  (`same-name` / `same-target` / `same-name+same-target` / `mixed`),
+  `name` (the shared display name, or `""` for a target-only match),
+  `execTarget` (the shared resolved `.appimage` path, or `""`), and
+  `entries` (sorted by path). Every entry carries its `path`, `name`,
+  `execTarget` and `kind` (`plugin` = carried an `X-AppImage-Name` marker or
+  the plugin's `main.py` path; otherwise `user`).
 
 ### Error documents (any command with `--json`, exit code != 0)
 

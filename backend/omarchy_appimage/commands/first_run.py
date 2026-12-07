@@ -28,6 +28,7 @@ from .. import constants, settings, utils
 from ..provider import AppImageListElement, AppImageUpdateLogic
 from .envelope import (EXIT_OK, OperationError, _print_json,
                        _reject_unknown_options, appimage_provider)  # noqa: F401
+from .verify_menu import duplicates_for_mutation
 
 # The sentinel's own shape: a tiny JSON document, like last-sweep.
 SENTINEL_VERSION = 1
@@ -213,6 +214,11 @@ def cmd_first_run_integrate(args: list) -> int:
         'already_integrated': already_integrated,
         'failed': failed,
     }
+    # Additive, best-effort: the duplicate menu-entry scan rides the done
+    # document. It never gates the sentinel and never fails the sweep.
+    dups = duplicates_for_mutation()
+    if dups is not None:
+        doc['duplicates'] = dups
     _print_result(doc, json_output)
     return EXIT_OK
 

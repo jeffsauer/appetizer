@@ -31,6 +31,7 @@ from .envelope import (EXIT_OK, EXIT_USAGE, OperationError, UsageError,
 from .urls import (_as_url, _auto_set_source, _classify_integrate_url,
                    _glob_for_version, _is_url, _lookup_release_asset,
                    _update_source_chosen)
+from .verify_menu import duplicates_for_mutation
 
 
 def _get_file_from_args(args) -> str:
@@ -278,12 +279,17 @@ def cmd_integrate(args: list) -> int:
 
         message = f'{list_element.file_path} was integrated successfully'
         if json_output:
-            _print_json({
+            doc = {
                 'schema_version': constants.JSON_SCHEMA_VERSION,
                 'result': 'integrated',
                 'message': message,
                 'app': _make_app_json(list_element),
-            })
+            }
+            # additive: the duplicate menu-entry scan (never raises)
+            dups = duplicates_for_mutation()
+            if dups is not None:
+                doc['duplicates'] = dups
+            _print_json(doc)
         else:
             print(message)
         return EXIT_OK

@@ -153,6 +153,8 @@ python3 backend/main.py --integrate https://github.com/<owner>/<repo>/releases/d
 python3 backend/main.py --preview-integrate /path/to/App.AppImage --json
 python3 backend/main.py --pick-file --json
 python3 backend/main.py --remove <desktop-id> --yes --json
+python3 backend/main.py --verify-menu-entries --json
+python3 backend/main.py --remove-duplicate <target> --yes --json
 python3 backend/main.py --list-updates --json
 python3 backend/main.py --update <desktop-id> --yes --json
 python3 backend/main.py --update <desktop-id> --yes --json --async
@@ -191,6 +193,27 @@ stderr); `--json` requires `--yes` for integrate/remove/update.
 `--get-update-source` reads a configured source back — the configured
 manager + config, or `no-source` — which is what the panel's source
 editor pre-fills from when it opens.
+
+### Duplicate menu-entry scan
+
+Every time an AppImage is added, updated or removed — `--integrate`,
+`--remove`, `--update` (sync and `--async`) and the `--first-run-integrate`
+sweep — the backend ends its document with an additive `duplicates`
+scan of the user's desktop-entry pool: AppImage-derived entries (an
+`.appimage` path in `TryExec`/`Exec`, or an `X-AppImage-Name` marker)
+whose display `Name` or whose resolved AppImage target collide are
+grouped, with version-suffixed names (`Foo (v1.0)` vs `Foo (v2.0)`)
+deliberately distinct. The scan never deletes anything; it reports.
+
+The same scan stands alone as `--verify-menu-entries` — pure, side-effect
+free, and safe to run from anywhere. The panel shows the verdict as a
+card with one per-entry Remove arm-confirm; removal goes through
+`--remove-duplicate <target>` (`--yes` required with `--json`), which
+trashes exactly the one named entry — a plugin-owned entry also loses its
+plugin-owned icon and its `apps.ini` record, with the AppImage itself
+never touched. The terminal `done` job document of an async update
+carries the same key, so the panel and the notification agree. The full
+shape is in [backend/CONTRACT.md](backend/CONTRACT.md).
 
 ### Integrate picker
 
