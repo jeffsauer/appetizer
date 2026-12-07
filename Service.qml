@@ -256,9 +256,8 @@ Item {
                 + " could not be integrated (see shell journal)")
             }
             // Additive: the first-run sweep's duplicate menu-entry scan.
-            // Journal one warning per group; a clean scan stays quiet. The
-            // panel renders the authoritative list from the store. A clean
-            // verdict still re-stamps the store, hiding a stale verdict.
+            // Journal one warning per group; a clean scan stays quiet. A
+            // clean verdict still re-stamps the store.
             if (parsed.duplicates) {
               if (Model.hasDuplicateGroups(parsed.duplicates)) {
                 journalDuplicates(parsed.duplicates)
@@ -371,14 +370,14 @@ Item {
               : name + " was updated"), 160))
       // Additive: the duplicate menu-entry scan rides the terminal job
       // document (same document the panel adopts for the row). Journal one
-      // warning per group, store the verdict for the panel, and announce
-      // once. A clean scan stays quiet but re-stamps the store.
+      // warning per group and announce once. A clean scan stays quiet but
+      // re-stamps the store.
       if (decision.duplicates) {
         if (Model.hasDuplicateGroups(decision.duplicates)) {
           journalDuplicates(decision.duplicates)
           notifyDesktop("Duplicate menu entries",
             Model.formatCount(decision.duplicates.duplicates.length,
-              "%1 duplicate menu entry group(s) — open the AppImage panel to review"))
+              "%1 duplicate menu entry group(s) — use Clean up to review and remove them"))
         }
         Model.setDuplicates(decision.duplicates)
       }

@@ -107,8 +107,7 @@ Item {
       // re-list so names, versions and manager columns stay truthful.
       if (d.status === "updated") {
         panel.modelApi.setStatus(panel.modelApi.jobDoneBanner(d, ""))
-        // The scan rides the terminal job document: adopt it (a clean
-        // verdict hides the section, a duplicates verdict opens it).
+        // The scan rides the terminal job document: adopt it.
         if (d.duplicates) panel.modelApi.setDuplicates(d.duplicates)
         panel.refresh()
       } else if (d.status === "up-to-date") {

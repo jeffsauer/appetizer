@@ -189,11 +189,6 @@ Panel {
   // desktop_id whose Remove button is armed for the second click.
   property string confirmRemoveId: ""
 
-  // Duplicate menu-entry scan verdict (store-scoped, mirrors the last
-  // mutation's own scan): one per-entry Remove arm-confirm at a time.
-  property var duplicates: null
-  property string confirmDupEntryPath: ""
-
   // Settings card: opened by the header gear, mutually exclusive with the
   // integrate picker. The edit* fields are working copies the card mutates;
   // Save pushes them key by key through --set-setting and the store is re-read.
@@ -330,7 +325,6 @@ Panel {
     jobsBusy = Model.anyJobActive()
     lastError = Model.state.lastError
     statusText = Model.state.status
-    duplicates = Model.state.duplicates
     pendingIds = Model.pendingUpdateIds()
     // A bar-widget drop waits here for an idle store (see
     // tryConsumePendingDrop): the sync after the last in-flight call
@@ -600,67 +594,6 @@ Panel {
         }
       } else {
         reportFailure(result, "remove", item)
-      }
-      syncFromModel()
-      refresh()
-    })
-  }
-
-  // Per-entry removal of one entry the scan reported: arm-confirm, then
-  // --remove-duplicate. The card never deletes anything on a single click,
-  // never touches the AppImage itself, and never touches the group's other
-  // entries — the user picks which entry to drop. The optimistic state
-  // update drops the removed entry (and any group that falls below two);
-  // a fresh scan re-stamps the verdict on the next mutation.
-  function requestRemoveDuplicate(path) {
-    var target = String(path || "").trim()
-    if (target === "") return
-    if (Model.state.busy.remove) return
-    if (confirmDupEntryPath !== target) {
-      confirmDupEntryPath = target
-      dupConfirmResetTimer.restart()
-      return
-    }
-    confirmDupEntryPath = ""
-    dupConfirmResetTimer.stop()
-    Model.setBusy("remove", true)
-    syncFromModel()
-    callBackend(["--remove-duplicate", target, "--yes", "--json"], null, function(result) {
-      Model.setBusy("remove", false)
-      if (result.ok) {
-        var action = Model.parseActionJson(result.stdout)
-        if (action.result === "removed") {
-          Model.clearError()
-          var verdict = root.duplicates
-          if (verdict !== null && verdict.duplicates) {
-            var cleaned = []
-            for (var i = 0; i < verdict.duplicates.length; i++) {
-              var group = verdict.duplicates[i]
-              var entries = []
-              for (var j = 0; j < group.entries.length; j++) {
-                if (group.entries[j].path !== target) entries.push(group.entries[j])
-              }
-              if (entries.length >= 2) {
-                cleaned.push({
-                  reason: group.reason,
-                  name: group.name,
-                  execTarget: group.execTarget,
-                  entries: entries
-                })
-              }
-            }
-            Model.setDuplicates({
-              result: cleaned.length > 0 ? "duplicates" : "clean",
-              checked: verdict.checked,
-              skipped: verdict.skipped || [],
-              duplicates: cleaned
-            })
-          }
-        } else {
-          reportFailure(result, "remove-duplicate")
-        }
-      } else {
-        reportFailure(result, "remove-duplicate")
       }
       syncFromModel()
       refresh()
@@ -1086,13 +1019,6 @@ Panel {
   }
 
   Timer {
-    id: dupConfirmResetTimer
-    interval: root.confirmResetMs
-    repeat: false
-    onTriggered: root.confirmDupEntryPath = ""
-  }
-
-  Timer {
     id: launchSettleTimer
     interval: root.launchSettleMs
     repeat: false
@@ -1403,20 +1329,6 @@ Panel {
             fontFamily: root.fontFamily
             controlHeight: root.controlHeight
             onInstallRequested: root.installPython()
-          }
-
-          // ---- Duplicate menu-entry scan ───────────────────────────────────
-          PanelDuplicates {
-            duplicates: root.duplicates
-            confirmEntryPath: root.confirmDupEntryPath
-            busyRemove: root.busyRemove
-            strings: root.strings
-            foreground: root.foreground
-            dim: root.dim
-            urgent: root.urgent
-            fontFamily: root.fontFamily
-            controlHeight: root.controlHeight
-            onRemoveRequested: function(p) { root.requestRemoveDuplicate(p) }
           }
 
           // ---- Integrate picker -------------------------------------------

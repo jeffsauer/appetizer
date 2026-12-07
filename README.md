@@ -212,14 +212,14 @@ grouped, with version-suffixed names (`Foo (v1.0)` vs `Foo (v2.0)`)
 deliberately distinct. The scan never deletes anything; it reports.
 
 The same scan stands alone as `--verify-menu-entries` — pure, side-effect
-free, and safe to run from anywhere. The panel shows the verdict as a
-card with one per-entry Remove arm-confirm; removal goes through
-`--remove-duplicate <target>` (`--yes` required with `--json`), which
-trashes exactly the one named entry — a plugin-owned entry also loses its
-plugin-owned icon and its `apps.ini` record, with the AppImage itself
-never touched. The terminal `done` job document of an async update
-carries the same key, so the panel and the notification agree. The full
-shape is in [backend/CONTRACT.md](backend/CONTRACT.md).
+free, and safe to run from anywhere. The journal logs one warning per
+group, and the terminal `done` document of an async update carries the
+same key so the journal and the notification agree. Per-entry removal
+goes through `--remove-duplicate <target>` (`--yes` required with
+`--json`), which trashes exactly the one named entry — a plugin-owned
+entry also loses its plugin-owned icon and its `apps.ini` record, with
+the AppImage itself never touched. The full shape is in
+[backend/CONTRACT.md](backend/CONTRACT.md).
 
 For a bulk action there is `--clean-menu` (`--yes` required with
 `--json`): it deletes every stale AppImage menu entry (its resolved
