@@ -1171,7 +1171,12 @@ Panel {
       anchors.centerIn: parent
       // Pinned the window sizes to the card, so the cap must fall back to
       // the screen; unpinned the window fills the screen and sizes as before.
-      width: Math.min(Style.space(440), root.pinned
+      // The card is at least the fixed base width but never narrower than
+      // the toolbar row's natural content width: the last toolbar icon
+      // must never clip past the card's edge, whatever the theme font or
+      // scale is (measured ~425px on a 12px monospace, wider on denser
+      // themes).
+      width: Math.min(Math.max(Style.space(440), cardHeader.naturalWidth), root.pinned
         ? (window.screen ? window.screen.width : 1920) - Style.gapsOut * 2
         : window.width - Style.gapsOut * 2)
       height: Math.min(

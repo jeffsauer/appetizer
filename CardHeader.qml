@@ -43,6 +43,12 @@ Item {
   width: parent.width
   implicitHeight: headerRow.implicitHeight
 
+  // The row's natural (content-driven) width: title, spacer and every
+  // toolbar button. The panel sizes its card to this so the last toolbar
+  // icon can never clip past the card's edge, whatever the theme font or
+  // scale is.
+  readonly property real naturalWidth: headerRow.implicitWidth
+
   Row {
     id: headerRow
     anchors.left: parent.left
