@@ -701,9 +701,10 @@ Panel {
   function pumpUpdateAll() { return updatesCtl.pumpUpdateAll() }
   function updateItem(item, killRunning) { return updatesCtl.updateItem(item, killRunning) }
 
-  // "Clean up": the click only OPENS the consent card — nothing runs until
-  // the user accepts. The confirm runs --clean-menu once, then adopts
-  // whatever the backend reports.
+  // "Clean up": the click TOGGLES the consent card — open, so nothing
+  // runs until the user accepts; the click also dismisses it (the tooltip
+  // reads "Cancel" when the card is showing). The confirm runs
+  // --clean-menu once, then adopts whatever the backend reports.
   function requestCleanup() {
     if (Model.state.busy.remove) return
     // Only one consent card at a time (same rule as requestUpdateAll).
@@ -1199,6 +1200,8 @@ Panel {
           CardHeader {
             id: cardHeader
             pickerOpen: root.pickerOpen
+            settingsOpen: root.settingsOpen
+            cleanupOpen: root.cleanupOpen
             busyList: root.busyList
             busyUpdates: root.busyUpdates
             busyRemove: root.busyRemove
@@ -1218,7 +1221,10 @@ Panel {
             onCheckUpdatesClicked: root.checkUpdates()
             onUpdateAllClicked: root.requestUpdateAll()
             onPinToggled: root.pinned = !root.pinned
-            onCleanupClicked: root.requestCleanup()
+            onCleanupClicked: {
+              if (root.cleanupOpen) root.dismissCleanup()
+              else root.requestCleanup()
+            }
             onSettingsClicked: root.toggleSettings()
           }
 

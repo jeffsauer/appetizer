@@ -14,6 +14,8 @@ Item {
 
   // Rendered state (owned by Panel.qml).
   property bool pickerOpen: false
+  property bool settingsOpen: false
+  property bool cleanupOpen: false
   property bool busyList: false
   property bool busyUpdates: false
   property bool busyRemove: false
@@ -30,8 +32,8 @@ Item {
 
   // The [Integrate] button toggles the picker; refresh/check-updates run their
   // verbs; update-all opens the consent card; pin flips the overlay into a
-  // floating window; settings toggles the settings card. All handled by the
-  // panel.
+  // floating window; cleanup toggles the cleanup card; settings toggles the
+  // settings card. All handled by the panel.
   signal integrateClicked()
   signal refreshClicked()
   signal checkUpdatesClicked()
@@ -250,9 +252,11 @@ Item {
       onClicked: cardHeader.pinToggled()
     }
 
-    // "Clean up": opens the consent card asking whether to delete stale
-    // or duplicate menu entries. The click only OPENS the card — nothing
-    // is deleted until the user accepts it.
+    // "Clean up": toggles the consent card asking whether to delete stale
+    // or duplicate menu entries. When the card is showing, the tooltip
+    // reads "Cancel" and the click dismisses it — same as the Integrate
+    // button. Deletion never happens from a click alone; the card's own
+    // Yes is what runs the cleanup.
     Button {
       id: cleanupButton
       text: ""
@@ -263,7 +267,7 @@ Item {
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
-      tooltipText: cardHeader.strings.cleanupTooltip
+      tooltipText: cardHeader.cleanupOpen ? cardHeader.strings.pickerCancel : cardHeader.strings.cleanupTooltip
       implicitWidth: cleanupRow.implicitWidth
         + cleanupButton.horizontalPadding * 2
         + cleanupButton._reservedBorderLeft
@@ -296,7 +300,7 @@ Item {
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
-      tooltipText: cardHeader.strings.settingsTitle
+      tooltipText: cardHeader.settingsOpen ? cardHeader.strings.pickerCancel : cardHeader.strings.settingsTitle
       implicitWidth: settingsRow.implicitWidth
         + settingsButton.horizontalPadding * 2
         + settingsButton._reservedBorderLeft
