@@ -893,6 +893,8 @@ Panel {
       return
     }
     if (diff.queue.length === 0) {
+      // Nothing to save: the card has done its job — close it.
+      settingsOpen = false
       Model.setStatus(strings.settingsSaved)
       syncFromModel()
       return
@@ -908,6 +910,10 @@ Panel {
     if (pendingSettingKeys.length === 0) {
       pendingSettingKeys = []
       settingsBusy = false
+      // The chain converged on what the backend stored; the card has done
+      // its job — close it. The re-read still runs: it settles the store
+      // (and the service's check-timer reschedule) and the re-list follows.
+      settingsOpen = false
       loadSettingsCard()
       Model.setStatus(strings.settingsSaved)
       syncFromModel()
