@@ -14,6 +14,10 @@ from pathlib import Path
 
 from helpers import FakeXDGTestCase, download_fixture
 
+from test_icon import build_png
+
+from omarchy_appimage.icon import sanitize_icon as _sanitize_icon, retained_bytes as _retained_bytes
+
 STATE_REL = os.path.join('io.github.jeffsauer.appimage-bar-widget',
                          'first-run-integrated.json')
 
@@ -726,6 +730,365 @@ X-AppImage-Version=1.0
         for item in doc['removed']:
             self.assertEqual(item['reason'], 'outside-managed-folder')
         self.assertEqual(os.listdir(self.applications_dir), [])
+
+
+class CleanMenuIconsTests(FakeXDGTestCase):
+    """The icon-verification phase of --clean-menu.
+
+    A plugin-owned entry whose icon is missing on disk or refused by the
+    gate is restored byte-for-byte from the AppImage; a usable retained
+    icon whose .desktop points elsewhere is re-pointed at it; hand-set
+    icons, hand-written user entries and entries the scan is removing (or
+    a live update job owns) are left entirely alone. The AppImage file is
+    never modified by any of it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.applications_dir, exist_ok=True)
+
+    # helpers ------------------------------------------------------------
+
+    def _fake_appimage(self, name='fakeapp.appimage'):
+        path = os.path.join(self.managed_dir, name)
+        os.makedirs(self.managed_dir, exist_ok=True)
+        if not os.path.isfile(path):
+            Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        return path
+
+    def _recorded_entry(self, desktop_name='fakeapp', app_name='Fake App',
+                        png_bytes=None):
+        os.makedirs(os.path.join(self.managed_dir, '.icons'), exist_ok=True)
+        appimage = self._fake_appimage(desktop_name + '.appimage')
+        icon = os.path.join(self.managed_dir, '.icons', desktop_name + '.png')
+        Path(icon).write_bytes(png_bytes if png_bytes is not None
+                               else build_png())
+        desktop = os.path.join(self.applications_dir, desktop_name + '.desktop')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name={app_name}
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={icon}
+Type=Application
+Terminal=false
+X-AppImage-Version=1.0
+''')
+        el = AppImageListElement(name=app_name, description='',
+                                 provider='AppImage',
+                                 installed_status=InstalledStatus.INSTALLED,
+                                 file_path=appimage,
+                                 desktop_file_path=desktop)
+        Config.set_app_config(el, {
+            'appimage_path': appimage,
+            'desktop_file_path': desktop,
+            'icon_path': icon,
+            'default_exec_arguments': '',
+        })
+        return appimage, desktop, icon
+
+    def _fixture_entry(self, desktop_name='nvim', app_name='Neovim'):
+        """A recorded entry whose AppImage is the real fixture (it ships
+        a discoverable PNG icon). Skips when unavailable."""
+        fixture = download_fixture()
+        if fixture is None:
+            self.skipTest('fixture download unavailable')
+        os.makedirs(os.path.join(self.managed_dir, '.icons'), exist_ok=True)
+        appimage = os.path.join(self.managed_dir, desktop_name + '.appimage')
+        shutil.copy(fixture, appimage)
+        os.chmod(appimage, 0o755)
+        desktop = os.path.join(self.applications_dir, desktop_name + '.desktop')
+        icon = os.path.join(self.managed_dir, '.icons', desktop_name + '.png')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name={app_name}
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={icon}
+Type=Application
+Terminal=false
+X-AppImage-Version=1.0
+''')
+        el = AppImageListElement(name=app_name, description='',
+                                 provider='AppImage',
+                                 installed_status=InstalledStatus.INSTALLED,
+                                 file_path=appimage,
+                                 desktop_file_path=desktop)
+        Config.set_app_config(el, {
+            'appimage_path': appimage,
+            'desktop_file_path': desktop,
+            'icon_path': icon,
+            'default_exec_arguments': '',
+        })
+        return appimage, desktop, icon
+
+    def _record(self):
+        records = [rec for _section, rec in Config.iter_app_records()]
+        self.assertEqual(len(records), 1)
+        return records[0]
+
+    def _verdict_for(self, doc, stem):
+        for v in doc['icons']:
+            if v['stem'] == stem:
+                return v
+        self.fail(f'no icon verdict for {stem}')
+
+    def _desktop_icon(self, path):
+        return DesktopEntry(path=path).Icon
+
+    # icons present ------------------------------------------------------
+
+    def test_present_icon_is_left_alone(self):
+        appimage, desktop, icon = self._recorded_entry()
+        icon_bytes_before = Path(icon).read_bytes()
+        desktop_bytes_before = Path(desktop).read_bytes()
+        appimage_bytes_before = Path(appimage).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'nothing')
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(verdict['icon_file'], icon)
+        self.assertEqual(self._desktop_icon(desktop), icon)
+        self.assertEqual(Path(icon).read_bytes(), icon_bytes_before)
+        self.assertEqual(Path(desktop).read_bytes(), desktop_bytes_before)
+        self.assertEqual(Path(appimage).read_bytes(), appimage_bytes_before)
+        self.assertEqual(self._record()['icon_path'], icon)
+
+    def test_present_icon_with_stale_record_repoints_the_record(self):
+        # .desktop and icon are both usable; apps.ini still points at a
+        # file that is not the real icon. The bookkeeping is repaired
+        # silently and nothing else changes.
+        appimage, desktop, icon = self._recorded_entry()
+        rec = self._record()
+        pseudo = type('Pseudo', (), {
+            'file_path': rec['appimage_path'], 'name': rec.get('name', '')})()
+        data = dict(rec)
+        data['icon_path'] = os.path.join(self.managed_dir, '.icons',
+                                         'gone.png')
+        Config.set_app_config(pseudo, data)
+        appimage_bytes_before = Path(appimage).read_bytes()
+        desktop_bytes_before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(verdict['icon_file'], icon)
+        self.assertEqual(self._record()['icon_path'], icon)
+        self.assertEqual(Path(desktop).read_bytes(), desktop_bytes_before)
+        self.assertEqual(Path(appimage).read_bytes(), appimage_bytes_before)
+
+    def test_usable_icon_with_wrong_desktop_is_repointed(self):
+        # The retained icon passes the gate but the .desktop points at
+        # something else: re-point it, leave the file itself alone.
+        appimage, desktop, icon = self._recorded_entry()
+        entry = DesktopEntry(path=desktop)
+        entry.Icon = 'applications-other'
+        entry.write_file(desktop)
+        icon_bytes_before = Path(icon).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(doc['message'],
+                         'Re-pointed 1 menu entry at its icon.')
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'linked')
+        self.assertEqual(verdict['icon_file'], icon)
+        self.assertEqual(self._desktop_icon(desktop), icon)
+        self.assertEqual(Path(icon).read_bytes(), icon_bytes_before)
+        self.assertEqual(self._record()['icon_path'], icon)
+
+    # restoring icons from the AppImage -----------------------------------
+
+    def test_missing_icon_is_restored_from_the_appimage(self):
+        appimage, desktop, icon = self._fixture_entry()
+        appimage_bytes_before = Path(appimage).read_bytes()
+        desktop_bytes_before = Path(desktop).read_bytes()
+        Path(icon).unlink(missing_ok=True)
+        # the record still points at the missing icon, as the live system
+        # would after an .icons wipe
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertEqual(doc['message'],
+                         'Restored 1 icon from its AppImage.')
+        verdict = self._verdict_for(doc, 'nvim')
+        self.assertEqual(verdict['verdict'], 'restored')
+        self.assertEqual(verdict['icon_file'], icon)
+        self.assertTrue(os.path.isfile(icon))
+        self.assertEqual(Path(desktop).read_bytes(), desktop_bytes_before)
+        # the restored icon passes the gate, and the record points at it
+        data, fmt = self._read_icon(icon)
+        self.assertIsNotNone(_sanitize_icon(data, fmt))
+        self.assertEqual(DesktopEntry(path=desktop).Icon, icon)
+        self.assertEqual(self._record()['icon_path'], icon)
+        # the AppImage is untouched
+        self.assertEqual(Path(appimage).read_bytes(), appimage_bytes_before)
+
+    def test_restore_is_idempotent(self):
+        appimage, desktop, icon = self._fixture_entry()
+        Path(icon).unlink(missing_ok=True)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        restored_bytes = Path(icon).read_bytes()
+        desktop_after = Path(desktop).read_bytes()
+        # a second run sees a proved, correctly-pointed icon: nothing to do
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'nothing')
+        verdict = self._verdict_for(doc, 'nvim')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(Path(icon).read_bytes(), restored_bytes)
+        self.assertEqual(Path(desktop).read_bytes(), desktop_after)
+
+    def test_junk_icon_at_the_expected_path_is_restored(self):
+        # A refuse-able file where the real icon belongs is not evidence
+        # that the icon is fine: the AppImage re-proves it.
+        appimage, desktop, icon = self._fixture_entry()
+        Path(icon).write_bytes(b'not a png at all')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'nvim')
+        self.assertEqual(verdict['verdict'], 'restored')
+        self.assertEqual(verdict['icon_file'], icon)
+        data, fmt = self._read_icon(icon)
+        self.assertIsNotNone(_sanitize_icon(data, fmt))
+        self.assertEqual(DesktopEntry(path=desktop).Icon, icon)
+
+    def _read_icon(self, path):
+        data, fmt = _retained_bytes(path)
+        self.assertIsNotNone(data)
+        return data, fmt
+
+    # no icon in the AppImage ----------------------------------------------
+
+    def test_appimage_without_icon_is_reported_and_falls_back(self):
+        # A plugin-owned entry whose .desktop points at a missing icon and
+        # whose AppImage carries no icon: the .desktop is re-pointed at
+        # the generic fallback and the record is cleared.
+        appimage, desktop, icon = self._recorded_entry()
+        Path(icon).unlink()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
+        self.assertEqual(verdict['icon_file'], '')
+        self.assertEqual(self._desktop_icon(desktop), 'applications-other')
+        self.assertEqual(self._record()['icon_path'], '')
+        self.assertIn('1 app ships no icon', doc['message'])
+
+    def test_appimage_without_icon_keeps_hand_fallback(self):
+        # The entry already points at the generic fallback: nothing to do.
+        appimage, desktop, icon = self._recorded_entry()
+        entry = DesktopEntry(path=desktop)
+        entry.Icon = 'applications-other'
+        entry.write_file(desktop)
+        Path(icon).unlink()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
+        self.assertEqual(self._desktop_icon(desktop), 'applications-other')
+
+    # hand-set icons and user entries -------------------------------------
+
+    def test_hand_set_icon_is_never_touched(self):
+        # The .desktop was hand-edited to point at a user-owned file:
+        # the user owns that icon; the plugin does not manage it.
+        hand_icon = os.path.join(self.home, 'hand-set.png')
+        Path(hand_icon).write_bytes(build_png())
+        appimage, desktop, icon = self._recorded_entry()
+        entry = DesktopEntry(path=desktop)
+        entry.Icon = hand_icon
+        entry.write_file(desktop)
+        record = self._record()
+        old_icon_path = record['icon_path']
+        desktop_bytes_before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(verdict['icon_file'], hand_icon)
+        # .desktop, icon files and the record all untouched — the record
+        # must not end up pointing at a file removal would delete
+        self.assertEqual(desktop_bytes_before, Path(desktop).read_bytes())
+        self.assertTrue(os.path.isfile(hand_icon))
+        self.assertEqual(self._record()['icon_path'], old_icon_path)
+
+    def test_user_entry_is_skipped_entirely(self):
+        # A hand-written entry (no apps.ini record): not ours to manage.
+        appimage = self._fake_appimage('user.appimage')
+        desktop = os.path.join(self.applications_dir, 'user.desktop')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name=User App
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon=applications-other
+Type=Application
+Terminal=false
+''')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'user')
+        self.assertEqual(verdict['verdict'], 'skipped-user')
+        self.assertTrue(os.path.isfile(desktop))
+        # no apps.ini record was created for a hand-written entry
+        records = [rec for _section, rec in Config.iter_app_records()]
+        self.assertEqual(records, [])
+
+    # removal-phase interaction --------------------------------------------
+
+    def test_entry_removed_this_run_is_skipped_in_icon_phase(self):
+        # A stale entry is removed this run; its icon is not touched.
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        desktop = os.path.join(self.applications_dir, 'stale.desktop')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name=Stale App
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={os.path.join(self.managed_dir, ".icons", "stale.png")}
+Type=Application
+Terminal=false
+''')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertFalse(os.path.exists(desktop))
+        verdict = self._verdict_for(doc, 'stale')
+        self.assertEqual(verdict['verdict'], 'skipped-removed')
+
+    def test_entry_owned_by_live_update_is_skipped(self):
+        appimage, desktop, icon = self._recorded_entry()
+        Path(icon).unlink()  # make the icon worth fixing — it must not be
+        doc = {
+            'schema_version': jobs.JOB_SCHEMA_VERSION,
+            'desktop_id': 'fakeapp.desktop',
+            'phase': 'downloading',
+            'pid': os.getpid(),
+            'heartbeat': time.time(),
+        }
+        jobs.write_job('fakeapp.desktop', doc)
+        desktop_bytes_before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        # the entry is not removed, not re-pointed, not restored
+        self.assertEqual(doc['result'], 'skipped')
+        self.assertTrue(os.path.isfile(desktop))
+        self.assertFalse(os.path.exists(icon))
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'skipped-update')
+        self.assertEqual(Path(desktop).read_bytes(), desktop_bytes_before)
 
 
 class RefreshMenuNamesTests(FakeXDGTestCase):

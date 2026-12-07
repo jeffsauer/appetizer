@@ -229,10 +229,25 @@ never treated as stale) and every duplicate-group entry that is not the
 kept one (a live plugin-owned entry beats a live user entry; a fully
 stale group is deleted whole). One entry per duplicate group is kept —
 duplicates never delete the AppImage itself, and entries a live update
-job owns are skipped, never removed. The panel wires it to a broom
-button in the toolbar: click opens a consent card, `Yes` runs the
-cleanup, and the message and the refreshed verdict are shown on the
-panel.
+job owns are skipped, never removed.
+
+The same verb also verifies every plugin-owned entry's icon and repairs
+it when missing or refused: a usable retained icon whose `.desktop`
+points elsewhere is re-pointed at it; a missing or refused icon is
+restored byte-for-byte from the AppImage (written atomically to
+`.icons/<stem>.<ext>`, the `.desktop` `Icon=` re-written, `apps.ini`'s
+`icon_path` updated); an AppImage that carries no icon is reported honestly
+(`applications-other`, the record cleared). Hand-set `Icon=` values and
+hand-written user entries are left entirely alone — the plugin never
+manages a file outside its own boundary, and the AppImage file itself is
+never modified. Per-entry verdicts (`present` / `linked` / `restored` /
+`no-icon-in-appimage` / `skipped-update` / `skipped-user` /
+`skipped-removed` / `error`) ride the JSON document in the additive
+`icons` list.
+
+The panel wires it to a broom button in the toolbar: click opens a
+consent card, `Yes` runs the cleanup, and the message and the refreshed
+verdict are shown on the panel.
 
 ### Integrate picker
 

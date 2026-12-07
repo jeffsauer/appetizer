@@ -441,8 +441,9 @@ same for `record_deleted`).
 
 ### `--clean-menu [--yes] [--delete] [--json]`
 
-Deletes stale and duplicate AppImage menu entries. No positional
-arguments are accepted — the scan decides what goes.
+Deletes stale and duplicate AppImage menu entries, and verifies every
+plugin-owned entry still has its icon. No positional arguments are
+accepted — the scan decides what goes.
 
 - **Stale**: the entry's resolved `.appimage` target is missing on disk.
   An entry whose target cannot be resolved is never treated as stale —
@@ -468,34 +469,103 @@ Entries a live update job owns are **skipped**, not removed: the
 plugin-owned half of `--remove`'s job refusal is applied (a live job or a
 held claim); user-owned entries carry no claim and are never refused.
 
+The same refusal applies to icon verification: an entry a live update job
+owns is reported with verdict `skipped-update` and is never touched.
+
+#### Icon verification
+
+Every plugin-owned entry (backed by an `apps.ini` record) is checked for
+its icon — the `.icons/<desktop-id-stem>.<ext>` file the install path
+writes — and repaired when missing or refused:
+
+- A usable retained icon (proven by the same gate the panel uses,
+  `icon.sanitize_icon`) is kept: its `.desktop` is re-pointed at it when
+  the entry names something else, and `apps.ini`'s `icon_path` is kept
+  truthful. Verdict `linked` (re-pointed) or `present` (already correct).
+- A missing or refused icon is restored byte-for-byte from the AppImage
+  (`extractor.read_icon_in_place` — same extraction, same sanitizer, same
+  `.svg`/`.png` extension rule as the install path). The `.icons/<stem>.<ext>`
+  file is written atomically (0o644), stale sibling `.png`/`.svg`/`.xpm`
+  files of the same stem are removed, the `.desktop` `Icon=` key is
+  re-written to the restored file when it names something else, and
+  `apps.ini`'s `icon_path` is updated. Verdict `restored`.
+- An AppImage that carries no icon is reported with verdict
+  `no-icon-in-appimage`; when the `.desktop` still points at a missing
+  plugin-owned icon it is re-pointed at `applications-other` and the
+  record's `icon_path` is cleared, so the menu shows an honest entry.
+- A hand-set `Icon=` (any value that is not a plugin-owned path and not
+  the generic `applications-other` fallback) is the user's business:
+  it is never managed, never rewritten, and the record is never
+  repointed — a stale recorded `icon_path` is left as-is so removal never
+  deletes a user-owned file. Verdict `present`, `icon_file` = the hand-set
+  value.
+- Hand-written user entries (no `apps.ini` record) are reported with
+  verdict `skipped-user` and never touched — no `.icons` file created, no
+  `.desktop` rewritten.
+- Entries the scan is removing in this same run are reported with
+  verdict `skipped-removed` and never touched.
+- The AppImage file itself is never modified.
+
+Verdicts per entry: `present` / `linked` / `restored` /
+`no-icon-in-appimage` / `skipped-update` / `skipped-user` /
+`skipped-removed` / `error`. Icon verification writes nothing to the
+user's display during planning; the record-only bookkeeping action
+(repointed `apps.ini` `icon_path` when the `.desktop` and icon are already
+correct) is applied silently even when nothing else changed. `.desktop`
+entries are rewritten via a `DesktopEntry` round-trip (every other key
+preserved) and only when the current value differs from the wanted one.
+
 `--json` requires `--yes` (no interactive prompts), exit 2 otherwise.
 Without `--yes`, an interactive terminal is offered one confirmation
-listing the to-remove entries, the kept keeper count and the skipped
-count (`y/N`, `--delete` adds "This action is irreversible"); a declined
-confirmation exits 0 with `Cancelled.`
+listing the to-remove entries, the icons to restore or re-point, the kept
+keeper count and the skipped count (`y/N`, `--delete` adds "This action is
+irreversible"); a declined confirmation exits 0 with `Cancelled.`
 
 Exit codes:
 
-- `cleaned` — at least one entry was removed (`removed` lists the
-  per-entry results: `path` / `name` / `kind` / `reason` (`stale`,
-  `duplicate` or `outside-managed-folder`) / `icon_deleted` /
-  `record_deleted`).
-- `nothing` — the scan found no candidates (empty `removed`).
-- `skipped` — every candidate is owned by a running update (non-empty
-  `skipped`, empty `removed`).
+- `cleaned` — at least one entry was removed and/or at least one icon
+  was restored, re-pointed at a retained icon or re-pointed at the
+  `applications-other` fallback (`removed` lists the per-entry results:
+  `path` / `name` / `kind` / `reason` (`stale`, `duplicate` or
+  `outside-managed-folder`) / `icon_deleted` / `record_deleted`; `icons`
+  lists the per-entry verdicts — see below).
+- `nothing` — nothing was removed and no planned icon change applied
+  (empty `removed`, no `restored`/`linked` verdicts, and no
+  fallback-re-pointed `no-icon-in-appimage` verdict).
+- `skipped` — nothing was removed and no icons changed, but at least one
+  entry is owned by a running update (non-empty `skipped` or an icon-phase
+  `skipped-update` verdict, empty `removed`).
 - Exit 1, error document — removal failed for every selected entry.
 - Exit 2 — usage error (`--json` without `--yes`, or a positional
   argument).
 
 The JSON document also carries `kept` (the duplicate-group keepers, each
 with `reason: "duplicate-keeper"`), `skipped` (`path` / `name` / `kind` /
-`error`), `failed` (same shape) and the additive `duplicates` scan
-verdict (same as every mutation). A permanent removal additionally
-carries `deleted_permanently: true`.
+`error`), `failed` (same shape), the additive `duplicates` scan verdict
+(same as every mutation) and the additive `icons` list. A permanent
+removal additionally carries `deleted_permanently: true`.
+
+`icons` is one record per scanned entry (also the user entries, so the
+document is self-contained), each with:
+
+- `desktop_file_path` — absolute `.desktop` path.
+- `name` — the entry's display name.
+- `stem` — the `.desktop` basename (the desktop id).
+- `verdict` — `present` / `linked` / `restored` / `no-icon-in-appimage` /
+  `skipped-update` / `skipped-user` / `skipped-removed` / `error`.
+- `icon_file` — the file the entry should reference (the retained icon,
+  the restored icon, or the hand-set value); empty when there is nothing
+  usable (`no-icon-in-appimage`, `skipped-user`, `skipped-removed`, or
+  the `error` verdict).
+- `error` — empty, or the reason (an unreadable AppImage, a missing
+  AppImage, a job refusal message, ...).
+
+A failed icon application flips the verdict to `error` in place;
+`error` carries the message.
 
 Plain text (no `--json`): the `cleaned` / `nothing` / `skipped` message,
 then one `removed <path>  (<reason>)` line per removed entry, plus the
-skipped and failed blocks.
+skipped and failed blocks and the icon error/skip lines.
 
 ### `--refresh-menu-names [--json]`
 
@@ -1180,7 +1250,7 @@ Both are `false` for a user entry.
 ### `--clean-menu --yes --json` (success)
 
 ```json
-{"schema_version": 1, "result": "cleaned", "message": "Removed 2 menu entries.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "plugin", "reason": "duplicate-keeper"}], "skipped": [], "failed": [], "duplicates": {"result": "duplicates", "checked": 4, "skipped": [], "duplicates": [{"reason": "same-name", "name": "<display name>", "execTarget": "<abs .appimage path>", "entries": [{"path": "<abs .desktop path>", "name": "<display name>", "execTarget": "<abs .appimage path>", "kind": "plugin"}]}], "outside_managed_folder": []}}
+{"schema_version": 1, "result": "cleaned", "message": "Removed 1 menu entry. Restored 1 icon from its AppImage.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [], "skipped": [], "failed": [], "icons": [{"desktop_file_path": "<abs .desktop path>", "name": "<display name>", "stem": "<desktop id>", "verdict": "restored", "icon_file": "<abs .icons/<stem>.png path>", "error": ""}], "duplicates": {"result": "clean", "checked": 1, "skipped": [], "duplicates": [], "outside_managed_folder": []}}
 ```
 
 `reason` on a removed entry is `stale` (its resolved target is gone),
@@ -1189,6 +1259,8 @@ Both are `false` for a user entry.
 keeper the group keeps with `reason: "duplicate-keeper"`. `duplicates` is
 the fresh scan the mutation rides (never raises); a failed run additionally
 carries `failed` with the same per-entry shape and an `error` message.
+`icons` carries one record per scanned entry — see the `--clean-menu`
+section above.
 
 ### `--first-run-integrate [--json]`
 

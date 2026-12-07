@@ -537,6 +537,47 @@ def read_desktop_entry_in_place(appimage_path: str) -> tuple:
             entry.get('X-AppImage-Version') or '')
 
 
+def read_icon_in_place(appimage_path: str) -> Optional[bytes]:
+    """The sanitised icon bytes the AppImage ships, or None when it ships
+    none.
+
+    Fully in place: only the root-level .desktop file and the icon it
+    implies are read, size capped, in memory — nothing is extracted to
+    disk, no external tool runs, and the AppImage is never executed.
+    The same discovery order and sanitisation the install path uses
+    (.DirIcon, then root <icon>.svg / <icon>.png, then the hicolor
+    paths), so what this returns is exactly what an install would write.
+
+    The same superblock quota preflight as _open_source runs first.
+
+    Returns None (never raises) when the image cannot be read in place
+    or carries no usable icon, so the caller can report honestly rather
+    than claim the image ships an icon it does not."""
+    try:
+        offset = elf.get_squashfs_offset(appimage_path)
+        _enforce_quotas(*_superblock_quota(appimage_path, offset))
+    except Exception as e:
+        logging.info('in-place icon read impossible for %s (%s)',
+                     appimage_path, e)
+        return None
+
+    try:
+        source = _VfsSource(appimage_path)
+    except Exception as e:
+        logging.info('stdlib reader failed for %s (%s)', appimage_path, e)
+        return None
+
+    try:
+        _desktop_name, entry = _find_desktop_file(source)
+        if not entry:
+            return None
+        icon_data = _find_icon(source, entry.getIcon())
+    finally:
+        source.close()
+
+    return icon_data
+
+
 def load_appimage_metadata(appimage_path: str) -> ExtractedAppImage:
     """Extract .desktop + icon from an AppImage into a fresh temp folder.
 
