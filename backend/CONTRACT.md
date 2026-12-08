@@ -147,6 +147,13 @@ embedded squashfs, copies the AppImage to the managed folder (chmod 755),
 writes the desktop entry and icon, then **moves** (deletes) the original
 file — a file that landed in the folder this way is the permanent one.
 
+After a successful install (and only then — nothing is verified on the
+already-integrated or failed path), the plugin runs the same icon pass
+`--clean-menu` runs: every plugin-owned entry is verified against its
+AppImage, and the per-entry verdicts ride the JSON document under
+`icons` (plain mode carries a short `icons:` line plus one `!` line per
+check failure). No user action, no prompts — see the JSON example below.
+
 - `--yes` is **required** with `--json` (no interactive prompts), otherwise
   exit code 2.
 - Integrating a file whose content already matches **an app a desktop
@@ -330,7 +337,7 @@ was reported removed.
 
 ### Duplicate menu-entry scan (additive)
 
-Every mutation verb — `--integrate`, `--remove`, `--update`, `--first-run-integrate`
+Every mutation verb — `--integrate`, `--remove`, `--update`, `--sync`
 (and the terminal `done` job document of an async update) — ends its success
 document with an **additive `duplicates` key**: a scan of the user's
 desktop-entry pool for duplicate menu entries, so a scan runs at the moment
@@ -415,11 +422,11 @@ its display name (case-insensitive) of a scan-reported entry. Removal is
 exactly:
 
 1. the `.desktop` file itself — always;
-2. for a plugin-owned entry (one carrying `X-AppImage-Name` or an
-   `apps.ini` record whose `desktop_file_path` resolves to it): the plugin-
-   owned icon the entry points at (the recorded `icon_path`, or any
-   `.icons/` candidate with a matching stem) and the entry's `apps.ini`
-   record;
+2. for a plugin-owned entry (one carrying `X-AppImage-Name`, an
+   `apps.ini` record whose `desktop_file_path` resolves to it, or an
+   AppImage inside the managed folder): the plugin-owned icon the entry
+   points at (the recorded `icon_path`, or any `.icons/` candidate with a
+   matching stem) and the entry's `apps.ini` record, when one exists;
 
 and **nothing else** — never the AppImage file, never the group's other
 entries, never any unrelated record. `--delete` removes the files
@@ -450,9 +457,9 @@ accepted — the scan decides what goes.
   staleness must be proven, not guessed.
 - **Duplicate**: the entry is in a same-name/same-target group (same
   semantics as `--verify-menu-entries`) and is not the keeper. A group
-  keeps exactly one entry — a live plugin-owned entry inside the managed
-  folder, else a live user entry inside the managed folder; a group with
-  no live, in-folder entry is deleted whole.
+  keeps exactly one entry — a live entry carrying an `apps.ini` record
+  inside the managed folder, else a live entry inside the managed folder;
+  a group with no live, in-folder entry is deleted whole.
 - **Out-of-folder**: the entry's resolved `.appimage` target lives outside
   the managed folder — the plugin manages only that folder, so the entry
   is removed whatever else the scan knows about it (the folder rule beats
@@ -461,22 +468,34 @@ accepted — the scan decides what goes.
 
 Removal uses the same surgical rules as `--remove-duplicate`: the
 `.desktop` file always; plugin-owned entries also lose their plugin-owned
-icon and `apps.ini` record. The AppImage itself is never touched, and
-out-of-scope or unreadable entries are never removed. `--delete` removes
-the files permanently instead of trashes them (irreversible).
+icon, and their `apps.ini` record when one exists. The AppImage itself is
+never touched, and out-of-scope or unreadable entries are never removed.
+`--delete` removes the files permanently instead of trashes them
+(irreversible).
 
 Entries a live update job owns are **skipped**, not removed: the
 plugin-owned half of `--remove`'s job refusal is applied (a live job or a
-held claim); user-owned entries carry no claim and are never refused.
+held claim); entries whose ownership cannot be proven carry no claim and
+are never refused.
+
+The settings card calls this verb when `appimages_default_folder` changes:
+the menu follows the folder the setting now names — every entry whose
+target is outside the new folder is removed (trashed, never deleted),
+the remaining entries are verified and re-pointed, and the listing is
+re-read afterwards.
 
 The same refusal applies to icon verification: an entry a live update job
 owns is reported with verdict `skipped-update` and is never touched.
 
 #### Icon verification
 
-Every plugin-owned entry (backed by an `apps.ini` record) is checked for
-its icon — the `.icons/<desktop-id-stem>.<ext>` file the install path
-writes — and repaired when missing or refused:
+Every plugin-owned entry is checked for its icon — the
+`.icons/<desktop-id-stem>.<ext>` file the install path writes — and
+repaired when missing or refused. An entry is plugin-owned when it
+carries an `apps.ini` record or when its resolved `.appimage` target
+lives inside the managed folder, however it was installed (integrated by
+the plugin, or hand-placed). An entry whose ownership cannot be proven —
+no record and no provable in-folder target — is never touched.
 
 - A usable retained icon (proven by the same gate the panel uses,
   `icon.sanitize_icon`) is kept: its `.desktop` is re-pointed at it when
@@ -498,9 +517,15 @@ writes — and repaired when missing or refused:
   it is never managed, never rewritten, and the record is never
   repointed — a stale recorded `icon_path` is left as-is so removal never
   deletes a user-owned file. Verdict `present`, `icon_file` = the hand-set
-  value.
-- Hand-written user entries (no `apps.ini` record) are reported with
-  verdict `skipped-user` and never touched — no `.icons` file created, no
+  value. One exception: a hand-set path whose file no longer exists is a
+  broken choice, not a deliberate one — it is repaired exactly like a
+  missing plugin-owned icon (restored or re-pointed, the record updated).
+  Theme names (`nvim`, `applications-other`) are never reported as
+  missing — they are theme lookups, not file references.
+- An entry whose ownership cannot be proven (no `apps.ini` record and
+  no resolved `.appimage` target inside the managed folder, e.g. a bare
+  `X-AppImage-Name` marker with no target) is reported with verdict
+  `skipped-user` and never touched — no `.icons` file created, no
   `.desktop` rewritten.
 - Entries the scan is removing in this same run are reported with
   verdict `skipped-removed` and never touched.
@@ -1032,7 +1057,7 @@ all (the failure is logged) and still exits 0. Writing first is what stops
 a failed write from leaving the old record behind, which would make the
 next sweep announce the same release again.
 
-Real example output (update available, first run, notification delivered):
+Real example output (update available, notification delivered):
 
 ```json
 {"schema_version": 1, "updates": [{"name": "Neovim (v0.11.3)", "path": "/home/user/Applications/neovim.appimage", "desktop_id": "neovim.desktop", "current_version": "v0.11.3", "available_version": null, "download_size": 10996237, "manager": "StaticFileUpdater", "embedded_source": false, "running": false, "running_pids": 0, "exec_arguments": "%F"}], "notified": true, "offline": false}
@@ -1245,7 +1270,7 @@ touched. `icon_deleted` and `record_deleted` report the plugin-owned-entry
 extras and are `true` only when the action actually happened: an icon that
 could not be removed (or that is missing) leaves `icon_deleted` false,
 and a record that could not be deleted leaves `record_deleted` false.
-Both are `false` for a user entry.
+Both are `false` for an entry whose ownership cannot be proven.
 
 ### `--clean-menu --yes --json` (success)
 
@@ -1262,34 +1287,30 @@ carries `failed` with the same per-entry shape and an `error` message.
 `icons` carries one record per scanned entry — see the `--clean-menu`
 section above.
 
-### `--first-run-integrate [--json]`
+### `--sync [--json]`
 
-The one-shot first-run sweep: integrates every AppImage found directly in
-the managed folder (`appimages_default_folder`, the default `~/Applications`),
-in place — a file keeps its own path and bytes, and only its `.desktop`
-entry, icon and `apps.ini` record are written (never copied, moved or
-renamed). Already-integrated files (backed by a `.desktop` entry whose
-`TryExec` names them) are skipped; per-file failures are reported in the
-document and never raised — a broken file does not abort the sweep.
+The startup sync: on every start the shell runs one `--sync`. The managed
+folder (`appimages_default_folder`, the default `~/Applications`) is scanned
+and every AppImage found there is integrated in place — a file keeps its own
+path and bytes, and only its `.desktop` entry, icon and `apps.ini` record
+are written (never copied, moved or renamed). Already-integrated files
+(backed by a `.desktop` entry whose `TryExec` names them) are skipped;
+per-file failures are reported in the document and never raised — a broken
+file does not abort the sync.
 
-- **One shot per machine.** A sentinel (`first-run-integrated.json`, see
-  *Filesystem layout*) is written when the scan completes over a
-  non-empty folder — even when individual files failed — so a
-  permanently broken image cannot make the plugin re-scan on every
-  start. A scan that found no files stamps no sentinel: the next start
-  re-runs the sweep, which is cheap and lets files dropped into the folder
-  later integrate. A run with the sentinel present is a no-op:
-  `result: "skipped"`, `first_run: false`, zero summary counts. Deleting
-  the sentinel is the explicit way to re-run the sweep (it is idempotent:
-  landed files are skipped).
+The sync is **per start, never a one-shot** — there is no sentinel and no
+skipped state: every run is a real run of every step below, even when the
+folder changed nothing. A run that finds no files is a clean empty scan
+(`summary.total` is 0, no work), which keeps late-arriving files
+integrating on the next start.
+
 - **`--json` is the only accepted option** (the shell spawns this in
   `--json` mode); any other `--`-prefixed argument is a usage error
   (exit 2).
 - **Missing folder is a clean empty scan** — nothing is integrated,
-  no sentinel is stamped, `summary.total` is 0. A folder that exists but
-  is empty is the same clean empty scan. A folder that exists but cannot
-  be read is a typed operation error (exit 1) — that is not an empty
-  result.
+  `summary.total` is 0. A folder that exists but is empty is the same
+  clean empty scan. A folder that exists but cannot be read is a typed
+  operation error (exit 1) — that is not an empty result.
 - **Collision-free in-place ids.** Each file's desktop id is derived from
   its embedded Name through the same sanitizer the normal naming rule
   uses (with the source basename's stem as fallback), never from a copy
@@ -1300,18 +1321,38 @@ document and never raised — a broken file does not abort the sweep.
 - **Per-file failures** ride the document as `failed` records
   (`{"file_path": ..., "error": ...}`): a file that fails the AppImage
   magic-byte check is reported as `not an AppImage (magic bytes missing)`;
-  anything that fails the write is reported with its message. A sweep
+  anything that fails the write is reported with its message. A sync
   never aborts on one file.
-- **Result shape.** The document reports `result: "done"` (first run) or
-  `result: "skipped"` (sentinel present), `first_run: true|false`, the
-  scanned `folder`, a `summary` (`total` / `integrated` / `skipped` /
-  `failed` counts), and three lists: `integrated` (`file_path`, `name`,
-  `desktop_file_path`), `already_integrated` (`file_path`, `name`) and
-  `failed` (`file_path`, `error`). Every list is always present (empty
-  when none).
+- **Result shape.** The document reports `result: "done"` (always — it is
+  the one shape of a completed run), the scanned `folder`, a `summary`
+  (`total` / `integrated` / `skipped` / `failed` counts), and three lists:
+  `integrated` (`file_path`, `name`, `desktop_file_path`),
+  `already_integrated` (`file_path`, `name`) and `failed` (`file_path`,
+  `error`). Every list is always present (empty when none).
+- **Automatic icons.** After the scan, the plugin runs the icon pass
+  `--clean-menu` runs, over every plugin-owned entry, with no user action
+  and no prompts — including entries the scan skipped as already-integrated
+  (the icon pass, not the scan, restores a hand-placed entry's icon). The
+  `icons` key rides the document with the per-entry verdicts; a check that
+  fails is reported as an `error` record and never changes the `result`
+  or the exit code.
+- **Automatic name refresh.** After the icon pass, every installed menu
+  entry's `Name` is rewritten to match the `include_version_in_menu`
+  setting — the menu must show the version suffix (or none) the saved
+  setting asks for, for every AppImage the menu carries, not just the
+  freshly integrated ones. The `names` key rides the document
+  (`{"refreshed": <int>, "unchanged": <int>}`); a refresh that failed is
+  logged, never raised — the sync never aborts on it.
+- **The retired sentinel.** The old one-shot sentinel
+  (`first-run-integrated.json`) is removed best-effort at the start of the
+  sync and is never written any more. Its removal is logged, never
+  raised.
 
 Plain text (no `--json`): the folder, the counts, then one `+` line per
-integrated app and one `!` line per failed app.
+integrated app, one `!` line per failed app, then a `names:` line (the
+rewrite count, or that the entries already match) and one `icons:` line
+summarising the icon pass plus one `!` line per icon check failure (same
+shape as `--clean-menu`).
 
 ## Other options
 
@@ -1442,7 +1483,7 @@ ignored token.
 
 | Code | Meaning |
 |---|---|
-| 0 | Success (including `--help`, "already integrated", `up-to-date`, `skipped-running`, any `--fetch-updates` outcome, any `--first-run-integrate` outcome (done or skipped), and `--pick-file` `cancelled` / `unavailable` results) |
+| 0 | Success (including `--help`, "already integrated", `up-to-date`, `skipped-running`, any `--fetch-updates` outcome, any `--sync` outcome (done), and `--pick-file` `cancelled` / `unavailable` results) |
 | 1 | Operation error (invalid file, not installed, extraction failed, download failed, file-dialog timeout/crash, ...) |
 | 2 | Usage error (unknown option, missing argument, `--json` without `--yes`, invalid setting/manager config) |
 
@@ -1509,14 +1550,29 @@ Empty list:
 ### `--integrate <path> --yes --json` (success)
 
 ```json
-{"schema_version": 1, "result": "integrated", "message": "<path> was integrated successfully", "app": <app>, "duplicates": <duplicates-document>}
+{"schema_version": 1, "result": "integrated", "message": "<path> was integrated successfully", "app": <app>, "duplicates": <duplicates-document>, "icons": <icons-list>}
 ```
 
-Other `result` values: `already-integrated` (exit 0, app unchanged).
+Other `result` values: `already-integrated` (exit 0, app unchanged —
+without the icons key, nothing was integrated and nothing was verified).
 
-The `duplicates` key (see *Duplicate menu-entry scan*) is **additive** and
-present on every mutation document: it rides next to `app`/`result` and
-never changes either.
+Both additive keys — `duplicates` (see *Duplicate menu-entry scan*) and
+`icons` (see the `--clean-menu` *icons* list) — ride next to
+`app`/`result` and never change either.
+
+**Automatic icon verification.** After a successful integration — the same
+pass `--clean-menu` runs, on every non-`already-integrated` outcome and
+with no user action and no prompts — every plugin-owned entry is verified
+against its AppImage: a missing or refused icon is restored byte-for-byte
+(`extractor.read_icon_in_place`, same sanitizer and extension rule as the
+install path), a retained icon is re-pointed, `.desktop` `Icon=` is
+rewritten to match and `apps.ini`'s `icon_path` is kept truthful. Hand-set
+icons that exist are never managed; entries owned by a live update job are
+skipped; entries whose ownership cannot be proven are skipped as
+user entries. The AppImage file itself is never modified. The `icons` key
+carries one record per scanned entry (shape identical to the `--clean-menu`
+`icons` list); a check that fails is reported as an `error` record and never
+changes the integrate verdict or the exit code.
 
 ### `--preview-integrate <path-or-url> --json`
 
@@ -1548,26 +1604,42 @@ Real example output (local file):
 
 The `duplicates` key (see *Duplicate menu-entry scan*) is **additive**.
 
-### `--first-run-integrate [--json]`
+### `--sync [--json]`
 
 ```json
-{"schema_version": 1, "result": "done" | "skipped", "first_run": true|false, "folder": "<managed folder>", "summary": {"total": <int>, "integrated": <int>, "skipped": <int>, "failed": <int>}, "integrated": [{"file_path": "<abs>", "name": "<desktop Name>", "desktop_file_path": "<abs .desktop path>"}], "already_integrated": [{"file_path": "<abs>", "name": "<desktop Name>"}], "failed": [{"file_path": "<abs>", "error": "<message>"}], "duplicates": <duplicates-document>}
+{"schema_version": 1, "result": "done", "folder": "<managed folder>", "summary": {"total": <int>, "integrated": <int>, "skipped": <int>, "failed": <int>}, "integrated": [{"file_path": "<abs>", "name": "<desktop Name>", "desktop_file_path": "<abs .desktop path>"}], "already_integrated": [{"file_path": "<abs>", "name": "<desktop Name>"}], "failed": [{"file_path": "<abs>", "error": "<message>"}], "names": {"refreshed": <int>, "unchanged": <int>}, "duplicates": <duplicates-document>, "icons": <icons-list>}
 ```
 
 The `duplicates` key (see *Duplicate menu-entry scan*) is **additive** and
-present on the first-run document (the sweep runs its scan after the
-sentinel is written, never gating the sentinel).
+present on every run (the sync runs its scan after the icon and name
+passes, never gating them). The additive `icons` key (see the
+`--clean-menu` *icons* list) carries one record per scanned entry — same
+shape and same verdicts — and is present on every run, the whole point of
+the sync: a hand-placed AppImage the scan skipped as already-integrated
+still gets its icon verified. The `names` key carries the rewrite counts
+of the automatic name refresh; a failed refresh is logged, never raised.
+
+**Automatic icon verification.** After the scan the plugin runs the same
+icon pass `--clean-menu` runs — every plugin-owned entry verified against
+its AppImage, with no user action and no prompts — and the sync's `icons`
+document rides next to `summary`/`failed`. It covers entries the scan just
+integrated, entries it skipped as already-integrated (the scan's normal
+flow — the icon pass, not the scan, restores a hand-placed entry's icon),
+and any plugin-owned entry elsewhere in the menu. Hand-set icons that exist
+are never managed; entries owned by a live update job are skipped; entries
+whose ownership cannot be proven are skipped as user entries; the AppImage
+file itself is never modified.
 
 Real example output (scan with one integration and one skip):
 
 ```json
-{"schema_version": 1, "result": "done", "first_run": true, "folder": "/home/user/Applications", "summary": {"total": 2, "integrated": 1, "skipped": 1, "failed": 0}, "integrated": [{"file_path": "/home/user/Applications/nvim.appimage", "name": "Neovim", "desktop_file_path": "/home/user/.local/share/applications/neovim.desktop"}], "already_integrated": [{"file_path": "/home/user/Applications/fakeapp.appimage", "name": "Fake App"}], "failed": []}
+{"schema_version": 1, "result": "done", "folder": "/home/user/Applications", "summary": {"total": 2, "integrated": 1, "skipped": 1, "failed": 0}, "integrated": [{"file_path": "/home/user/Applications/nvim.appimage", "name": "Neovim", "desktop_file_path": "/home/user/.local/share/applications/neovim.desktop"}], "already_integrated": [{"file_path": "/home/user/Applications/fakeapp.appimage", "name": "Fake App"}], "failed": [], "names": {"refreshed": 0, "unchanged": 2}, "icons": [{"desktop_file_path": "/home/user/.local/share/applications/neovim.desktop", "name": "Neovim", "stem": "neovim", "verdict": "present", "icon_file": "/home/user/Applications/.icons/neovim.png", "error": ""}, {"desktop_file_path": "/home/user/.local/share/applications/fakeapp.desktop", "name": "Fake App", "stem": "fakeapp", "verdict": "restored", "icon_file": "/home/user/Applications/.icons/fakeapp.png", "error": ""}]}
 ```
 
-Sentinel-present no-op:
+Clean empty scan (no files in the folder):
 
 ```json
-{"schema_version": 1, "result": "skipped", "first_run": false, "folder": "/home/user/Applications", "summary": {"total": 0, "integrated": 0, "skipped": 0, "failed": 0}, "integrated": [], "already_integrated": [], "failed": []}
+{"schema_version": 1, "result": "done", "folder": "/home/user/Applications", "summary": {"total": 0, "integrated": 0, "skipped": 0, "failed": 0}, "integrated": [], "already_integrated": [], "failed": [], "names": {"refreshed": 0, "unchanged": 0}, "icons": []}
 ```
 
 ### Duplicate menu-entry scan document (additive `duplicates` key)
@@ -1628,7 +1700,6 @@ meaning, so readers that ignore unknown keys are unaffected
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
 | `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
-| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json` | The first-run sentinel, JSON `{"v": <version>, "at": <epoch>}`, stamped **after** a completed `--first-run-integrate` sweep over a non-empty folder — even when individual files failed — so a permanently broken image cannot make the plugin re-scan on every startup. A scan that found no files stamps no sentinel (the next start re-runs the sweep, so late-arriving files integrate). Deleting the sentinel re-runs the sweep (already-integrated files are skipped, so it is idempotent); a missing/corrupt sentinel reads as absent |
 
 ### XDG override behaviour (required for tests/sandboxes)
 

@@ -484,10 +484,10 @@ class IconSafeCliTests(InProcessCliMixin, FakeXDGTestCase):
                              {'png': True, 'svg': True})
 
     def test_icon_stem_is_the_desktop_id_not_the_file_basename(self):
-        # A first-run-style file: the .desktop and the icon are written
+        # A sync-style file: the .desktop and the icon are written
         # under the embedded-name stem while the file keeps its own name.
         # The gate must probe the desktop-id stem — a path-basename probe
-        # finds nothing for exactly the apps the first-run sweep integrates.
+        # finds nothing for exactly the apps the startup sync integrates.
         # The .icons fixture's hostile stub is replaced by a valid png at
         # the .desktop's stem (fakeapp); a hostile bomb at the file-basename
         # stem (nvim) proves the gate never touches it.

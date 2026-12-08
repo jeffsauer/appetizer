@@ -171,29 +171,53 @@ python3 backend/main.py --list-update-managers --json
 python3 backend/main.py --fetch-updates --json
 python3 backend/main.py --settings --json
 python3 backend/main.py --set-setting update_check_interval_minutes=120 --json
-python3 backend/main.py --first-run-integrate --json
+python3 backend/main.py --sync --json
 ```
 
-### First run
+### Startup sync
 
-On the first run after the plugin is enabled, the service runs the
-one-shot `--first-run-integrate` sweep: every `*.appimage` file found
-directly in the managed folder (`appimages_default_folder`, default
+On every start, the service runs one `--sync`: every `*.appimage` file
+found directly in the managed folder (`appimages_default_folder`, default
 `~/Applications`) is integrated **in place** — the file keeps its own path
 and bytes, only its `.desktop` entry, icon and `apps.ini` record are
 written, and the file is never copied, moved or renamed. Already-integrated
 files (backed by a `.desktop` entry) are skipped, and per-file failures
 are reported in the JSON document and never raised — a broken file cannot
-make the shell re-scan on every start. A sentinel
-(`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/first-run-integrated.json`)
-marks a completed sweep over a non-empty folder; a scan that found no
-files (a missing or empty folder) stamps no sentinel, so the next start
-re-runs the sweep and integrates anything dropped in since. Deleting the
-sentinel re-runs the sweep, which is idempotent because landed files are
-skipped. When the sweep lands at least one app, the bar refreshes and one
-desktop notification says how many landed; when any file fails, the
-failures are logged to the shell journal and the notification says how
-many failed.
+make the shell re-scan on every start. The sync is per start, never a
+one-shot: there is no sentinel, so a scan that found no files (a missing
+or empty folder) is still a clean run and the next start re-runs it,
+integrating anything dropped in since. When the sync lands at least one
+app, the bar refreshes and one desktop notification says how many landed;
+when any file fails, the failures are logged to the shell journal and the
+notification says how many failed.
+
+**Automatic name refresh.** After the scan (and the icon pass), every
+installed menu entry's `Name` is rewritten to match the
+`include_version_in_menu` setting — the menu must show the version suffix
+(or none) the saved setting asks for, for every AppImage the menu carries,
+not just the freshly integrated ones. The rewrite count rides the JSON
+document in the `names` list; the bar refreshes and the desktop
+notification mentions the rewritten entries when the pass changed
+anything.
+
+**Automatic icon verification.** On every completed sync — including the
+one where every file is skipped — the plugin runs the same icon pass
+`--clean-menu` runs, with no user action and no prompts: every
+plugin-owned entry (an `apps.ini` record, or an AppImage in the managed
+folder — however it was installed) is verified against its AppImage, a
+missing or refused icon is restored byte-for-byte, a retained icon is
+re-pointed, and `apps.ini`'s `icon_path` is kept truthful. Hand-set icons
+that exist are never managed; entries owned by a live update job are
+skipped; entries whose ownership cannot be proven are skipped as user
+entries; the AppImage file itself is never modified. The per-entry
+verdicts ride the JSON document in the additive `icons` list; the bar
+refreshes and the desktop notification mentions the restored icons when
+the pass changed something.
+
+A folder change runs the same sync immediately for the new folder —
+clean-menu drops the entries the new folder no longer owns, then `--sync`
+integrates and restores the new folder — before the panel re-reads
+settings and re-lists.
 
 With `--json`, stdout is exactly one JSON document (logging goes to
 stderr); `--json` requires `--yes` for integrate/remove/update.
@@ -203,10 +227,9 @@ editor pre-fills from when it opens.
 
 ### Duplicate menu-entry scan
 
-Every time an AppImage is added, updated or removed — `--integrate`,
-`--remove`, `--update` (sync and `--async`) and the `--first-run-integrate`
-sweep — the backend ends its document with an additive `duplicates`
-scan of the user's desktop-entry pool: AppImage-derived entries (an
+Every time an AppImage is added — `--integrate` and the `--sync` sweep — the backend also runs the icon pass below, and every time an
+AppImage is added, updated or removed the backend ends its document with
+an additive `duplicates` scan of the user's desktop-entry pool: AppImage-derived entries (an
 `.appimage` path in `TryExec`/`Exec`, or an `X-AppImage-Name` marker)
 whose display `Name` or whose resolved AppImage target collide are
 grouped, with version-suffixed names (`Foo (v1.0)` vs `Foo (v2.0)`)
@@ -218,29 +241,37 @@ group, and the terminal `done` document of an async update carries the
 same key so the journal and the notification agree. Per-entry removal
 goes through `--remove-duplicate <target>` (`--yes` required with
 `--json`), which trashes exactly the one named entry — a plugin-owned
-entry also loses its plugin-owned icon and its `apps.ini` record, with
-the AppImage itself never touched. The full shape is in
+entry (an `apps.ini` record, or an AppImage in the managed folder) also
+loses its plugin-owned icon, and its `apps.ini` record when one exists,
+with the AppImage itself never touched. The full shape is in
 [backend/CONTRACT.md](backend/CONTRACT.md).
 
 For a bulk action there is `--clean-menu` (`--yes` required with
 `--json`): it deletes every stale AppImage menu entry (its resolved
 `.appimage` target is gone — entries with an unresolvable target are
 never treated as stale) and every duplicate-group entry that is not the
-kept one (a live plugin-owned entry beats a live user entry; a fully
-stale group is deleted whole). One entry per duplicate group is kept —
+kept one (a live entry carrying an `apps.ini` record beats a live
+unrecorded entry; a fully stale group is deleted whole). One entry per duplicate group is kept —
 duplicates never delete the AppImage itself, and entries a live update
 job owns are skipped, never removed.
 
-The same verb also verifies every plugin-owned entry's icon and repairs
+The same icon pass also runs automatically — no user action, no prompts —
+after `--integrate` and on every completed startup sync (see the Startup
+sync section above), so a hand-placed AppImage's icon is restored without
+anyone having to open the panel. `--clean-menu` adds the removal phase
+on top of it. It verifies every plugin-owned entry's icon and repairs
 it when missing or refused: a usable retained icon whose `.desktop`
 points elsewhere is re-pointed at it; a missing or refused icon is
 restored byte-for-byte from the AppImage (written atomically to
 `.icons/<stem>.<ext>`, the `.desktop` `Icon=` re-written, `apps.ini`'s
 `icon_path` updated); an AppImage that carries no icon is reported honestly
-(`applications-other`, the record cleared). Hand-set `Icon=` values and
-hand-written user entries are left entirely alone — the plugin never
-manages a file outside its own boundary, and the AppImage file itself is
-never modified. Per-entry verdicts (`present` / `linked` / `restored` /
+(`applications-other`, the record cleared). Hand-set `Icon=` values are
+left alone — a hand-set path whose file still exists is the user's own
+icon — unless the named file is gone, which is treated as a broken choice
+and repaired like a missing plugin-owned icon. The plugin manages any
+AppImage in the managed folder, however it was installed (integrated by
+the plugin or hand-placed) — an entry whose ownership cannot be proven is
+left entirely alone, and the AppImage file itself is never modified. Per-entry verdicts (`present` / `linked` / `restored` /
 `no-icon-in-appimage` / `skipped-update` / `skipped-user` /
 `skipped-removed` / `error`) ride the JSON document in the additive
 `icons` list.
@@ -360,7 +391,14 @@ compatible INI); global settings in `…/settings.json` —
 `update_check_delay_minutes`, all writable via `--set-setting`. Toggling
 `include_version_in_menu` rewrites every installed menu entry's `Name`
 (the ` (<version>)` suffix follows the setting), through
-`--refresh-menu-names`.
+`--refresh-menu-names`. Changing `appimages_default_folder` does more: the
+save chain runs `--clean-menu` (trashing, never deleting, every menu entry
+whose target now lives outside the new folder — the plugin manages only the
+configured folder), then `--sync` (integrating every AppImage in the new
+folder in place, verifying the icons of the entries that remain and
+rewriting the menu names to match the version setting), then re-reads the
+settings and re-lists, so the panel and the bar converge on the folder the
+setting now names.
 
 ### Updating
 
@@ -430,7 +468,7 @@ BarWidget.qml     Bar entry: icon + count badge, summons the panel
 Panel.qml         Main panel (list, picker, update rows, settings card, states, Escape via PanelKeyCatcher)
 SafeTextField.qml Clipboard-safe text field (permanently readOnly + key-driven editing + bounded fail-closed wl-paste) — every text entry goes through it; mirrors qs.Ui.TextField's `foreground`/`accent` theming
 Service.qml       Background update checker (scheduled --fetch-updates sweeps)
-                   + one-shot first-run integration sweep
+                   + startup sync (every start, after a folder change too)
 ThemeIcon.qml     Theme-colored tabler icon (runtime currentColor tint)
 lib/Model.js      Shared state store (items cache, counts, busy flags, JSON mapping)
 lib/Backend.js    Process wrapper for the backend CLI (watchdog, tolerant JSON parse)

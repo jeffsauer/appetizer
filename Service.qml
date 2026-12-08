@@ -44,9 +44,9 @@ Item {
   // Floor for any scheduled delay: 0 minutes means "check soon", not "spawn
   // python during shell startup".
   readonly property int minScheduleMs: 60000
-  // The first-run scan integrates every AppImage in the managed folder
-  // one at a time; it is one attempt per login, not a retry loop.
-  readonly property int firstRunTimeoutMs: 600000
+  // The startup sync integrates every AppImage in the managed folder
+  // one at a time; it is one attempt per start, not a retry loop.
+  readonly property int syncTimeoutMs: 600000
 
   // In-flight Backend.run contexts (null while idle), fed back by the Process
   // and Timer handlers below. One pair each so concurrent backend calls can
@@ -54,7 +54,7 @@ Item {
   property var fetchCtx: null
   property var settingsCtx: null
   property var listCtx: null
-  property var firstRunCtx: null
+  property var syncCtx: null
 
   // False until the first --settings answer lands; guards the revision
   // subscription so the startup write doesn't double-schedule.
@@ -177,9 +177,9 @@ Item {
   }
 
   // One --list-installed refresh through the shared listProc pair; the
-  // runtime verdict (fuse2 probe) rides every listing. Used after a
-  // first-run integration and by the badge heal. The freshly integrated
-  // ids must appear in the bar without waiting for the next sweep.
+  // runtime verdict (fuse2 probe) rides every listing. Used after the
+  // startup sync and by the badge heal. The freshly integrated ids must
+  // appear in the bar without waiting for the next sweep.
   function refreshItems(onComplete) {
     if (listCtx) return null
     var ctx = Backend.run(listProc, listTimer, backendCommand,
@@ -219,43 +219,81 @@ Item {
     })
   }
 
-  // First-run auto-integration. The one-shot scan runs once per login,
-  // guarded server-side by the first-run-integrated.json marker; it
-  // integrates every AppImage in the managed folder, in place. A scan
-  // that landed at least one app refreshes the bar so the freshly
-  // integrated ids appear immediately and announces once; a sweep that
+  // Startup sync. Runs once per start (never skipped by a marker):
+  // the managed folder is scanned and every AppImage in it is integrated
+  // in place (missing files only), then every plugin-owned entry's icon
+  // is verified against its AppImage — the same pass --clean-menu runs,
+  // with no user action and no prompts — and every installed menu entry's
+  // Name is rewritten to match the include_version_in_menu setting. A
+  // run that landed at least one app, changed at least one icon or rewrote
+  // at least one name refreshes the bar so the freshly integrated ids and
+  // the repaired entries appear immediately and announces once; a run that
   // failed on any file announces the failure the same way and reports
   // every per-file error to the journal — the backend would otherwise
   // swallow them silently. Never blocks startup.
-  function runFirstRunIntegrate() {
-    var ctx = Backend.run(firstRunProc, firstRunTimer, backendCommand,
-      ["--first-run-integrate", "--json"], { timeoutMs: firstRunTimeoutMs },
+  function runStartupSync() {
+    var ctx = Backend.run(syncProc, syncTimer, backendCommand,
+      ["--sync", "--json"], { timeoutMs: syncTimeoutMs },
       function(result) {
-        firstRunCtx = null
+        syncCtx = null
         if (result.ok) {
-          var parsed = Model.parseFirstRunJson(result.stdout)
-          if (parsed.ok && parsed.firstRun === true && parsed.summary) {
+          var parsed = Model.parseSyncJson(result.stdout)
+          if (parsed.ok && parsed.summary) {
             var integratedCount = parsed.summary.integrated
             var failedCount = parsed.summary.failed
             var total = parsed.summary.total
             if (failedCount > 0) {
               for (var i = 0; i < parsed.failed.length; i++) {
-                console.warn("appimage service: first-run failure:",
+                console.warn("appimage service: sync failure:",
                   parsed.failed[i].filePath, "—", parsed.failed[i].error)
               }
             }
-            if (integratedCount > 0) {
+            // Additive: the sync's automatic icon pass. An icon restore or
+            // re-point is an app-visible change, so the bar refreshes even
+            // when nothing was integrated — and the notification says so.
+            // Check failures stay in the journal, never a desktop
+            // notification: a broken entry is not news worth interrupting
+            // a login with.
+            var iconChanges = Model.iconChanges(parsed.icons)
+            var iconsNote = Model.iconsChangeNote(parsed.icons)
+            for (var j = 0; j < parsed.icons.length; j++) {
+              var iverdict = parsed.icons[j]
+              if (iverdict.verdict === "error" && iverdict.error !== "") {
+                console.warn("appimage service: icon verification:",
+                  iverdict.name || iverdict.stem, "—", iverdict.error)
+              }
+            }
+            // Additive: the sync's automatic name refresh. A rewritten Name
+            // is an app-visible change — the menu must match the saved
+            // setting — so the bar refreshes even when nothing was
+            // integrated.
+            var namesRefreshed = parsed.namesRefreshed
+            if (integratedCount > 0 || iconChanges > 0 || namesRefreshed > 0)
               refreshItems()
+            var changeParts = []
+            if (iconsNote !== "") changeParts.push(iconsNote)
+            if (namesRefreshed > 0)
+              changeParts.push("rewrote " + namesRefreshed + " menu entr"
+                + (namesRefreshed === 1 ? "y" : "ies"))
+            var changesNote = changeParts.join(", ")
+            if (integratedCount > 0) {
               var body = "Integrated " + integratedCount + " app(s) from " + parsed.folder
               if (failedCount > 0)
                 body += " — " + failedCount + " failed (see shell journal)"
+              if (changesNote !== "")
+                body += " (" + changesNote + ")"
               notifyDesktop("AppImage Bar Widget", body)
             } else if (failedCount > 0) {
+              var body = failedCount + " of " + total + " app(s) in " + parsed.folder
+                + " could not be integrated (see shell journal)"
+              if (changesNote !== "")
+                body += " — " + changesNote
+              notifyDesktop("AppImage Bar Widget", body)
+            } else if (changesNote !== "") {
               notifyDesktop("AppImage Bar Widget",
-                failedCount + " of " + total + " app(s) in " + parsed.folder
-                + " could not be integrated (see shell journal)")
+                changesNote.charAt(0).toUpperCase() + changesNote.slice(1))
             }
-            // Additive: the first-run sweep's duplicate menu-entry scan.
+            // Additive: the sync's duplicate menu-entry scan.
             // Journal one warning per group; a clean scan stays quiet. A
             // clean verdict still re-stamps the store.
             if (parsed.duplicates) {
@@ -266,14 +304,14 @@ Item {
             }
           }
         } else {
-          console.warn("appimage service: first-run integrate failed:",
+          console.warn("appimage service: startup sync failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
         }
       })
-    firstRunCtx = ctx && ctx.active ? ctx : null
+    syncCtx = ctx && ctx.active ? ctx : null
   }
 
-  // The additive duplicate-scan verdict in the first-run document or the
+  // The additive duplicate-scan verdict in the sync document or the
   // async job document: journal one warning per group AND one per
   // out-of-folder entry (the panel renders the authoritative list from the
   // store). A clean scan or a missing verdict is a no-op, so a quiet scan
@@ -540,32 +578,32 @@ Item {
     onTriggered: Backend.handleTimeout(root.listCtx)
   }
 
-  // One-shot pair for the first-run scan. Slower than a listing, bounded
+  // One-shot pair for the startup sync. Slower than a listing, bounded
   // by the same producer bound as every other call.
   Process {
-    id: firstRunProc
+    id: syncProc
     command: []
     stdout: StdioCollector {
-      id: firstRunStdout
+      id: syncStdout
       waitForEnd: true
       // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.firstRunCtx, "stdout", data) }
+      onRead: function(data) { Backend.feedStream(root.syncCtx, "stdout", data) }
     }
     stderr: StdioCollector {
-      id: firstRunStderr
+      id: syncStderr
       waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.firstRunCtx, "stderr", data) }
+      onRead: function(data) { Backend.feedStream(root.syncCtx, "stderr", data) }
     }
-    onStarted: Backend.markStarted(root.firstRunCtx)
+    onStarted: Backend.markStarted(root.syncCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.firstRunCtx, exitCode, firstRunStdout.text, firstRunStderr.text)
+      Backend.handleExit(root.syncCtx, exitCode, syncStdout.text, syncStderr.text)
     }
   }
 
   Timer {
-    id: firstRunTimer
+    id: syncTimer
     repeat: false
-    onTriggered: Backend.handleTimeout(root.firstRunCtx)
+    onTriggered: Backend.handleTimeout(root.syncCtx)
   }
 
   // Single-slot reader for job documents. Adoption reads them synchronously
@@ -614,7 +652,7 @@ Item {
     repeat: false
     onTriggered: {
       root.loadSettings()
-      root.runFirstRunIntegrate()
+      root.runStartupSync()
     }
   }
 

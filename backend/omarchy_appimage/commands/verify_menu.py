@@ -5,7 +5,7 @@
 # applications directory, and a user-managed entry may be written by hand
 # or by another tool for the same app. Two entries for one app is what the
 # desktop menu shows twice, so the plugin verifies after every mutation
-# (integrate / update / remove / the first-run sweep) and reports the
+# (integrate / update / remove / the sync) and reports the
 # duplicates it finds. The scan is pure: it reads only the applications
 # directory and json-parses the entries, never writes anything, never
 # deletes anything, and never fails a mutation — it is additive to the
@@ -101,13 +101,17 @@ def _image_target(entry):
     return ''
 
 
-def _entry_kind(entry, exec_text):
+def _entry_kind(entry, exec_text, in_managed=None):
     """'plugin' when the entry is (at least partly) the plugin's own: it
-    carries the plugin's X-AppImage-Name marker, or its Exec routes through
-    the plugin backend. Everything else is a user entry."""
+    carries the plugin's X-AppImage-Name marker, its Exec routes through
+    the plugin backend, or its resolved .appimage target lives inside the
+    managed folder — the policy: any AppImage in the managed folder is
+    plugin-owned, however it was installed. Everything else is a user entry."""
     if (entry.get('X-AppImage-Name') or '').strip():
         return 'plugin'
     if exec_text and '/backend/main.py' in exec_text.lower():
+        return 'plugin'
+    if in_managed is True:
         return 'plugin'
     return 'user'
 
@@ -173,12 +177,13 @@ def _collect_entries(applications_dir):
         if not target and not (entry.get('X-AppImage-Name') or '').strip():
             # Outside the AppImage-derived scope: never a duplicate candidate.
             continue
+        in_managed = _is_inside_managed(target)
         entries.append({
             'path': path,
             'name': (entry.getName() or '').strip(),
             'execTarget': _normalize_target(target) if target else '',
-            'kind': _entry_kind(entry, exec_text),
-            'in_managed': _is_inside_managed(target),
+            'kind': _entry_kind(entry, exec_text, in_managed),
+            'in_managed': in_managed,
         })
 
     entries.sort(key=lambda e: e['path'])
@@ -314,8 +319,8 @@ def duplicates_for_mutation():
 
 def _record_for_entry(entry_path):
     """The apps.ini record whose desktop_file_path is `entry_path`
-    (realpath-compared), or None. Plugin-owned entries are the ones with a
-    record — a hand-written user entry never has one."""
+    (realpath-compared), or None. A record means the entry was installed
+    through the plugin; hand-placed entries carry none."""
     try:
         want = os.path.realpath(entry_path)
     except OSError:
@@ -330,6 +335,19 @@ def _record_for_entry(entry_path):
         except OSError:
             continue
     return None
+
+
+def _is_plugin_owned(entry, record):
+    """True when this entry is the plugin's own — it carries an apps.ini
+    record, OR its .appimage target lives inside the managed folder.
+
+    The folder rule is the policy: any AppImage in the managed folder is
+    considered plugin-owned, however it was installed (integrated by the
+    plugin, or hand-placed). Entries whose target cannot be proven to be
+    inside the folder are never treated as plugin-owned."""
+    if record is not None:
+        return True
+    return entry.get('in_managed') is True
 
 
 def _resolve_duplicate_entry(target):
@@ -366,11 +384,12 @@ def _resolve_duplicate_entry(target):
 def _entry_job_refusal(entry):
     """A refusal message when a live update job owns this entry, else None.
 
-    Plugin-owned entries only: that is the only kind a job can claim (its
-    desktop id comes from the plugin's integrated apps). A hand-written
-    user entry is never refused.
+    Plugin-owned entries only: that is the only kind a job can claim. A
+    hand-written entry whose AppImage target cannot be proven to be inside
+    the managed folder is never refused.
     """
-    if _record_for_entry(entry['path']) is None:
+    record = _record_for_entry(entry['path'])
+    if not _is_plugin_owned(entry, record):
         return None
     desktop_id = os.path.basename(entry['path'])
     try:
@@ -395,17 +414,17 @@ def _remove_entry_surgically(entry, force_delete):
     """The surgical removal of exactly one entry the scan reported.
 
     Exactly: the .desktop file (always), plus — for a plugin-owned entry
-    (one with an apps.ini record whose desktop_file_path resolves to
-    it) — the plugin-owned icon it points at and its apps.ini record.
-    Never touches the AppImage file, other entries, or any record not
-    owned by this entry.
+    (one with an apps.ini record, or one whose AppImage lives inside the
+    managed folder) — the plugin-owned icon it points at and, when a
+    record exists, its apps.ini record. Never touches the AppImage file,
+    other entries, or any record not owned by this entry.
 
     Returns (removed_files, icon, icon_deleted, record_deleted). Raises
     OperationError when the .desktop file itself cannot be removed.
     """
     entry_path = entry['path']
     record = _record_for_entry(entry_path)
-    plugin_owned = record is not None
+    plugin_owned = _is_plugin_owned(entry, record)
 
     removed_files = []
 
@@ -432,7 +451,7 @@ def _remove_entry_surgically(entry, force_delete):
             icon_deleted = True
 
     record_deleted = False
-    if plugin_owned:
+    if plugin_owned and record:
         try:
             # The record lives under the md5 of the recorded AppImage path;
             # a pseudo-element with that path is what delete_app_config
@@ -515,11 +534,13 @@ def _plugin_icon_candidates(entry_path, record):
 # back atomically, the .desktop Icon rewritten to point at it, apps.ini's
 # icon_path updated to match.
 #
-# The AppImage file itself is never touched. Hand-written user entries
-# (no apps.ini record) and hand-set .desktop Icons are left entirely alone.
-# Entries a live update job owns, and entries being removed this run, are
-# skipped and reported. Verification never raises: a broken AppImage, a
-# missing record or an unwritable tree is a reported verdict, not a crash.
+# The AppImage file itself is never touched. Hand-set .desktop Icons are
+# left entirely alone — and the plugin manages any AppImage found in the
+# managed folder (however it was installed): entries whose ownership cannot
+# be proven are left entirely alone. Entries a live update job owns, and
+# entries being removed this run, are skipped and reported. Verification
+# never raises: a broken AppImage, a missing record or an unwritable tree
+# is a reported verdict, not a crash.
 
 _ICON_PROBE_EXTENSIONS = ('.png', '.svg')
 
@@ -548,6 +569,23 @@ def _owned_icon_paths(record, icons_dir, stem):
     return paths
 
 
+def _missing_hand_set_icon(current):
+    """True when a hand-set Icon names a file that no longer exists.
+
+    A theme-name Icon (no path separator, e.g. `nvim`, `applications-other`)
+    is the user's theme lookup — never a file reference — so it is never
+    reported here. A path-like value (absolute, or relative with a
+    separator) whose file is gone is a broken choice, not a deliberate
+    one: the cleanup repairs the entry rather than claiming the icon is
+    present."""
+    if not current or '/' not in current:
+        return False
+    try:
+        return not os.path.exists(os.path.expanduser(current))
+    except OSError:
+        return False
+
+
 def _is_plugin_owned_icon(current, owned_paths, icons_real, stem):
     """True when `current` resolves to a path the plugin owns."""
     if not current:
@@ -569,6 +607,137 @@ def _is_plugin_owned_icon(current, owned_paths, icons_real, stem):
     return False
 
 
+def _plan_one_icon(entry, removed_paths, reg, dirty, icons_dir):
+    """The verdict and planned action for one entry — never writes.
+
+    Never raises for an entry: the caller wraps the call so a corrupt
+    entry becomes a reported verdict, not a crash. Entries the caller is
+    removing are skipped-removed; entries a live update job owns are
+    skipped-update; entries whose ownership cannot be proven are
+    skipped-user."""
+    path = entry['path']
+    name = entry['name'] or os.path.basename(path)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    record = _record_for_entry(path)
+
+    verdict = {'desktop_file_path': path, 'name': name, 'stem': stem,
+               'icon_file': '', 'error': ''}
+
+    if not stem:
+        verdict['verdict'] = 'skipped-user'
+        verdict['error'] = 'no desktop id'
+        return verdict, None
+
+    if path in removed_paths:
+        verdict['verdict'] = 'skipped-removed'
+        return verdict, None
+
+    refusal = _entry_job_refusal(entry)
+    if refusal:
+        verdict['verdict'] = 'skipped-update'
+        verdict['error'] = refusal
+        return verdict, None
+
+    if not _is_plugin_owned(entry, record):
+        verdict['verdict'] = 'skipped-user'
+        return verdict, None
+
+    # Recorded installs carry the authoritative AppImage path; a
+    # hand-placed entry is read from its own .desktop target.
+    if record:
+        appimage_path = record.get('appimage_path') or record.get('file_path') or ''
+    else:
+        appimage_path = entry.get('execTarget') or ''
+    if not appimage_path:
+        verdict['verdict'] = 'error'
+        verdict['error'] = 'apps.ini record carries no AppImage path'
+        return verdict, None
+    if not os.path.isfile(appimage_path):
+        verdict['verdict'] = 'error'
+        verdict['error'] = f'AppImage is missing on disk: {appimage_path}'
+        return verdict, None
+
+    try:
+        current = DesktopEntry(path=path).Icon or ''
+    except Exception:
+        current = ''
+
+    try:
+        icons_real = os.path.realpath(icons_dir)
+    except OSError:
+        icons_real = icons_dir
+    owned_paths = _owned_icon_paths(record, icons_dir, stem)
+
+    current_owned = (_is_plugin_owned_icon(current, owned_paths,
+                                           icons_real, stem)
+                     if current else False)
+
+    # 1) A hand-set icon is the user's business: never managed, never
+    #    rewritten. The generic "applications-other" fallback is not a
+    #    file — it rides the "no icon" arm below. A hand-set path whose
+    #    file is gone is a broken choice, not a deliberate one: it
+    #    falls through to the same restore/re-point treatment the
+    #    plugin already gives a missing plugin-owned icon (the
+    #    .desktop is the plugin's own file — the install path wrote it
+    #    and the cleanup already rewrites its Icon=).
+    if (current and not current_owned and current != 'applications-other'
+            and not _missing_hand_set_icon(current)):
+        verdict['verdict'] = 'present'
+        verdict['icon_file'] = current
+        return verdict, None
+
+    # 2) A usable retained icon: the panel gate proves it. Prefer the
+    #    file the .desktop already points at.
+    usable = None
+    for ext in _ICON_PROBE_EXTENSIONS:
+        candidate = os.path.join(icons_dir, stem + ext)
+        if not os.path.exists(candidate):
+            continue
+        if janitor.verify_retained_icon(candidate, reg, dirty):
+            usable = candidate
+            break
+    if usable and current == usable:
+        verdict['verdict'] = 'present'
+        verdict['icon_file'] = usable
+        return verdict, {'kind': 'record',
+                         'dest': usable,
+                         'record_icon_path': usable}
+    if usable:
+        verdict['verdict'] = 'linked'
+        verdict['icon_file'] = usable
+        return verdict, {'kind': 'repoint',
+                         'dest': usable,
+                         'record_icon_path': usable}
+
+    # 3) Nothing usable — restore from the AppImage itself.
+    data = extractor.read_icon_in_place(appimage_path)
+    if data is None:
+        verdict['verdict'] = 'no-icon-in-appimage'
+        verdict['icon_file'] = ''
+        if (current_owned
+                or (current and _missing_hand_set_icon(current))) \
+                and current != 'applications-other':
+            # the entry still points at a missing/refused plugin-owned
+            # file: re-point it at the generic fallback and clear the
+            # record, so the menu shows an honest entry
+            return verdict, {'kind': 'repoint',
+                             'dest': 'applications-other',
+                             'record_icon_path': ''}
+        return verdict, None
+
+    ext = ('.svg' if extractor.image_format(data) == 'image/svg+xml'
+           else '.png')
+    dest = os.path.join(icons_dir, stem + ext)
+    verdict['verdict'] = 'restored'
+    verdict['icon_file'] = dest
+    return verdict, {'kind': 'restore',
+                     'dest': dest,
+                     'data': data,
+                     'ext': ext,
+                     'stem': stem,
+                     'record_icon_path': dest}
+
+
 def _plan_icons(entries, removed_paths, reg, dirty):
     """Decide what every entry needs icon-wise — writes nothing itself.
 
@@ -576,7 +745,7 @@ def _plan_icons(entries, removed_paths, reg, dirty):
     is the JSON-serialisable record; `actions[i]` is the planned change
     (or None) for the apply stage. Entries the caller is removing are
     skipped-removed; entries a live update job owns are skipped-update;
-    hand-written user entries are skipped-user. Never raises.
+    entries whose ownership cannot be proven are skipped-user. Never raises.
     """
     verdicts = []
     actions = []
@@ -585,134 +754,26 @@ def _plan_icons(entries, removed_paths, reg, dirty):
     icons_dir = os.path.join(default_folder, '.icons')
 
     for entry in entries:
-        path = entry['path']
-        name = entry['name'] or os.path.basename(path)
-        stem = os.path.splitext(os.path.basename(path))[0]
-        record = _record_for_entry(path)
-
-        verdict = {'desktop_file_path': path, 'name': name, 'stem': stem,
-                   'icon_file': '', 'error': ''}
-
-        if not stem:
-            verdict['verdict'] = 'skipped-user'
-            verdict['error'] = 'no desktop id'
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-
-        if path in removed_paths:
-            verdict['verdict'] = 'skipped-removed'
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-
-        refusal = _entry_job_refusal(entry)
-        if refusal:
-            verdict['verdict'] = 'skipped-update'
-            verdict['error'] = refusal
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-
-        if record is None:
-            verdict['verdict'] = 'skipped-user'
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-
-        appimage_path = record.get('appimage_path') or record.get('file_path') or ''
-        if not appimage_path:
-            verdict['verdict'] = 'error'
-            verdict['error'] = 'apps.ini record carries no AppImage path'
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-        if not os.path.isfile(appimage_path):
-            verdict['verdict'] = 'error'
-            verdict['error'] = f'AppImage is missing on disk: {appimage_path}'
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-
         try:
-            current = DesktopEntry(path=path).Icon or ''
-        except Exception:
-            current = ''
-
-        try:
-            icons_real = os.path.realpath(icons_dir)
-        except OSError:
-            icons_real = icons_dir
-        owned_paths = _owned_icon_paths(record, icons_dir, stem)
-
-        current_owned = (_is_plugin_owned_icon(current, owned_paths,
-                                               icons_real, stem)
-                         if current else False)
-
-        # 1) A hand-set icon is the user's business: never managed, never
-        #    rewritten. The generic "applications-other" fallback is not a
-        #    file — it rides the "no icon" arm below.
-        if current and not current_owned and current != 'applications-other':
-            verdict['verdict'] = 'present'
-            verdict['icon_file'] = current
-            verdicts.append(verdict)
-            actions.append(None)
-            continue
-
-        # 2) A usable retained icon: the panel gate proves it. Prefer the
-        #    file the .desktop already points at.
-        usable = None
-        for ext in _ICON_PROBE_EXTENSIONS:
-            candidate = os.path.join(icons_dir, stem + ext)
-            if not os.path.exists(candidate):
-                continue
-            if janitor.verify_retained_icon(candidate, reg, dirty):
-                usable = candidate
-                break
-        if usable and current == usable:
-            verdict['verdict'] = 'present'
-            verdict['icon_file'] = usable
-            actions.append({'kind': 'record',
-                            'dest': usable,
-                            'record_icon_path': usable})
-            verdicts.append(verdict)
-            continue
-        if usable:
-            verdict['verdict'] = 'linked'
-            verdict['icon_file'] = usable
-            actions.append({'kind': 'repoint',
-                            'dest': usable,
-                            'record_icon_path': usable})
-            verdicts.append(verdict)
-            continue
-
-        # 3) Nothing usable — restore from the AppImage itself.
-        data = extractor.read_icon_in_place(appimage_path)
-        if data is None:
-            verdict['verdict'] = 'no-icon-in-appimage'
-            verdict['icon_file'] = ''
-            if current_owned and current != 'applications-other':
-                # the entry still points at a missing/refused plugin-owned
-                # file: re-point it at the generic fallback and clear the
-                # record, so the menu shows an honest entry
-                actions.append({'kind': 'repoint',
-                                'dest': 'applications-other',
-                                'record_icon_path': ''})
-            verdicts.append(verdict)
-            continue
-
-        ext = ('.svg' if extractor.image_format(data) == 'image/svg+xml'
-               else '.png')
-        dest = os.path.join(icons_dir, stem + ext)
-        verdict['verdict'] = 'restored'
-        verdict['icon_file'] = dest
-        actions.append({'kind': 'restore',
-                        'dest': dest,
-                        'data': data,
-                        'ext': ext,
-                        'stem': stem,
-                        'record_icon_path': dest})
+            verdict, action = _plan_one_icon(entry, removed_paths, reg,
+                                             dirty, icons_dir)
+        except Exception as e:
+            # A single entry that cannot be planned is a reported verdict,
+            # never a crash: the rest must still be verified.
+            path = ''
+            name = ''
+            stem = ''
+            if isinstance(entry, dict):
+                path = entry.get('path') or ''
+                name = entry.get('name') or ''
+                stem = os.path.splitext(os.path.basename(path))[0] if path else ''
+            verdict = {'desktop_file_path': path,
+                       'name': name or os.path.basename(path),
+                       'stem': stem, 'icon_file': '',
+                       'verdict': 'error', 'error': str(e)}
+            action = None
         verdicts.append(verdict)
+        actions.append(action)
 
     return verdicts, actions
 
@@ -779,6 +840,94 @@ def _set_record_icon_path(record, icon_path):
                         record.get('desktop_file_path') or '', e)
 
 
+def icons_for_menu():
+    """Best-effort verification of every plugin-owned entry's icon.
+
+    The icon half of --clean-menu, with no removal phase and no prompts:
+    every AppImage-derived entry is planned against the display gate and
+    the AppImage bytes, and the planned changes are applied — a missing
+    or refused icon is restored byte-for-byte from the AppImage, a
+    retained icon is re-pointed, the .desktop Icon is rewritten to match,
+    apps.ini's icon_path is kept truthful.
+
+    Never raises: a directory that cannot be listed yields an empty
+    result, a broken AppImage or an unwritable tree is a reported verdict.
+    The AppImage file itself is never touched and hand-set icons that
+    exist are never managed.
+
+    Returns the verdict list — one record per scanned entry (the same
+    shape the additive `icons` key of --clean-menu carries)."""
+    applications_dir = constants.user_applications_dir()
+    try:
+        if os.path.isdir(applications_dir):
+            entries, _skipped = _collect_entries(applications_dir)
+        else:
+            entries = []
+    except Exception as e:
+        logging.warning('icon verification: could not collect the menu '
+                        'entries: %s', e)
+        return []
+
+    try:
+        reg = icon.load_sanitized_registry()
+        dirty = []
+        verdicts, actions = _plan_icons(entries, set(), reg, dirty)
+        if dirty:
+            icon.save_sanitized_registry(reg)
+
+        for i, action in enumerate(actions):
+            if action is None:
+                continue
+            verdict = verdicts[i]
+            record = _record_for_entry(verdict['desktop_file_path'])
+            err = _apply_icon_action(verdict['desktop_file_path'], record,
+                                     action)
+            if err:
+                verdict['verdict'] = 'error'
+                verdict['error'] = err
+        return verdicts
+    except Exception as e:
+        # The documented contract is never-raises: an unexpected failure
+        # anywhere in the plan or the apply stage is logged and reported
+        # as an empty result, never an exception out of the automatic
+        # flows that call this (sync, integrate).
+        logging.warning('icon verification failed: %s', e)
+        return []
+
+
+def icons_message(verdicts):
+    """A short human line for the icon pass, or '' when nothing changed.
+
+    Mirrors _cleanup_message's icon half but drops the skipped-update
+    clause (the auto flows have no removal phase) and never claims a
+    clean slate when an icon check failed."""
+    parts = []
+    restored = sum(1 for v in verdicts if v.get('verdict') == 'restored')
+    if restored:
+        parts.append(f'Restored {restored} icon{"s" if restored != 1 else ""} '
+                     f'from {"its" if restored == 1 else "their"} AppImage'
+                     f'{"s" if restored != 1 else ""}.')
+    linked = sum(1 for v in verdicts if v.get('verdict') == 'linked')
+    if linked:
+        parts.append(f'Re-pointed {linked} menu entr{"y" if linked == 1 else "ies"} '
+                     f'at {"its" if linked == 1 else "their"} icon.')
+    no_icon = sum(1 for v in verdicts
+                  if v.get('verdict') == 'no-icon-in-appimage')
+    if no_icon:
+        parts.append(f'{no_icon} app{"s" if no_icon != 1 else ""} ship'
+                     f'{"s" if no_icon == 1 else ""} no icon.')
+    errors = sum(1 for v in verdicts if v.get('verdict') == 'error')
+    if errors:
+        parts.append(f'{errors} icon check{"s" if errors != 1 else ""} failed.')
+    return ' '.join(parts)
+
+
+def icon_errors(verdicts):
+    """The error verdicts — worth a line each in plain output."""
+    return [v for v in verdicts if v.get('verdict') == 'error'
+            and v.get('error')]
+
+
 def cmd_verify_menu_entries(args):
     """--verify-menu-entries [--json] — the pure scan verb.
 
@@ -820,7 +969,8 @@ def cmd_remove_duplicate(args):
 
     Trashes exactly one entry the scan reported. Never touches the AppImage
     file, other entries, or any record not owned by this entry; a plugin-
-    owned entry also loses its .icons/ icon and its apps.ini record.
+    owned entry (an apps.ini record, or an AppImage in the managed folder)
+    loses its .icons/ icon, and its apps.ini record when one exists.
 
     --json requires --yes (no interactive prompts). Any other ---prefixed
     argument is a usage error."""
@@ -909,11 +1059,13 @@ def _keeper_for_group(group):
     """The one entry a duplicate group keeps, or None when the whole
     group is stale or outside the managed folder (then every entry goes).
 
-    Rule, in order: a live plugin-owned entry inside the managed folder,
-    else a live entry inside the managed folder, else nothing. Stale or
-    out-of-managed-folder entries are never keepers."""
+    Rule, in order: a live entry inside the managed folder that carries an
+    apps.ini record (the canonical integration entry), else a live entry
+    inside the managed folder (a hand-placed AppImage is plugin-owned too),
+    else nothing. Stale or out-of-folder entries are never keepers."""
     for e in group['entries']:
-        if e['in_managed'] and e['kind'] == 'plugin' and not _is_stale(e):
+        if e['in_managed'] and _record_for_entry(e['path']) is not None \
+                and not _is_stale(e):
             return e
     for e in group['entries']:
         if e['in_managed'] and not _is_stale(e):
@@ -995,24 +1147,28 @@ def cmd_clean_menu(args):
     display gate proves is kept (or its .desktop entry is re-pointed at
     it); a missing or refused icon is restored byte-for-byte from the
     AppImage — written back atomically, the .desktop Icon rewritten to
-    point at it, apps.ini's icon_path updated. Hand-written user entries
-    and hand-set Icons are left entirely alone; entries a live update job
-    owns are skipped, reported, never fatal.
+    point at it, apps.ini's icon_path updated. Anything whose AppImage
+    lives inside the managed folder is plugin-owned, whether it was
+    integrated by the plugin or hand-placed; hand-set Icons are left
+    entirely alone; entries a live update job owns are skipped, reported,
+    never fatal.
 
     Stale: the entry's resolved .appimage target is missing on disk (an
     entry whose target cannot be resolved is never treated as stale).
     Duplicate: the entry is in a same-name/same-target group and is not
-    the kept one — a live plugin-owned entry beats a live user entry, and
-    a group with no live, in-folder entry is deleted whole. Out-of-folder:
+    the kept one — a live entry carrying an apps.ini record beats a
+    live unrecorded entry, and a group with no live, in-folder entry is
+    deleted whole. Out-of-folder:
     the entry's resolved .appimage target lives outside the managed folder
     — the plugin manages only that folder, so the entry is removed
     whatever else the scan knows (the folder rule is the policy).
 
     Never touches the AppImage file itself, out-of-scope entries, or an
     entry the scan would not see. Deletion uses the same surgical rules as
-    --remove-duplicate: the .desktop file always; plugin-owned icon and
-    apps.ini record for plugin-owned entries; --delete removes permanently
-    instead of trashes.
+    --remove-duplicate: the .desktop file always; a plugin-owned entry
+    (an apps.ini record, or an AppImage in the managed folder) also loses
+    its .icons/ icon, and its apps.ini record when one exists; --delete
+    removes permanently instead of trashes.
 
     --json requires --yes (no interactive prompts). No positional
     arguments are accepted."""
@@ -1299,26 +1455,32 @@ def _plain_entry_name(name, version):
     return stripped
 
 
-def cmd_refresh_menu_names(args):
-    """--refresh-menu-names [--json]
+def refresh_menu_names():
+    """Rewrite every installed menu entry's Name to match the
+    include_version_in_menu setting.
 
-    Rewrites the Name of every installed menu entry to match the
-    include_version_in_menu setting: on, an entry that states a version
-    (X-AppImage-Version, the only version source) carries the same
-    " (<version>)" suffix plan_install writes; off, the suffix and a stale
-    md5-hash artifact are stripped, leaving the plain name. An entry that
-    states no version never gains a suffix — there is no version to show.
+    On: an entry that states a version (X-AppImage-Version, the only
+    version source) carries the same " (<version>)" suffix plan_install
+    writes. Off: the suffix and a stale md5-hash artifact are stripped,
+    leaving the plain name. An entry that states no version never gains a
+    suffix — there is no version to show.
 
-    Never fails a caller: an unreadable entry is logged and skipped, like
-    the listing. Exits 0."""
-    _reject_unknown_options(args, {'--json'})
-    json_output = '--json' in args
-
+    Best-effort: a listing or an entry that cannot be read is logged and
+    skipped, never raised — the sync verb's whole purpose is to stay up
+    whatever the menu holds. Returns {'include_version_in_menu': bool,
+    'refreshed': [{'path': <abs>, 'name': <new Name>}, ...], 'unchanged':
+    <int>}; never raises."""
     include_version = settings.load_settings()['include_version_in_menu']
 
     refreshed = []
     unchanged = 0
-    for el in appimage_provider.list_installed():
+    try:
+        installed = appimage_provider.list_installed()
+    except Exception as e:
+        logging.warning('refresh-menu-names: could not read the listing: %s', e)
+        return {'include_version_in_menu': include_version,
+                'refreshed': refreshed, 'unchanged': unchanged}
+    for el in installed:
         desktop_path = el.desktop_file_path
         if not desktop_path or not os.path.isfile(desktop_path):
             continue
@@ -1344,11 +1506,34 @@ def cmd_refresh_menu_names(args):
         entry.write_file(desktop_path)
         refreshed.append({'path': desktop_path, 'name': new_name})
 
+    return {'include_version_in_menu': include_version,
+            'refreshed': refreshed,
+            'unchanged': unchanged}
+
+
+def cmd_refresh_menu_names(args):
+    """--refresh-menu-names [--json]
+
+    Rewrites the Name of every installed menu entry to match the
+    include_version_in_menu setting: on, an entry that states a version
+    (X-AppImage-Version, the only version source) carries the same
+    " (<version>)" suffix plan_install writes; off, the suffix and a stale
+    md5-hash artifact are stripped, leaving the plain name. An entry that
+    states no version never gains a suffix — there is no version to show.
+
+    Never fails a caller: an unreadable entry is logged and skipped, like
+    the listing. Exits 0."""
+    _reject_unknown_options(args, {'--json'})
+    json_output = '--json' in args
+
+    result = refresh_menu_names()
+    refreshed = result['refreshed']
+    unchanged = result['unchanged']
     if json_output:
         _print_json({
             'schema_version': constants.JSON_SCHEMA_VERSION,
             'result': 'refreshed' if refreshed else 'unchanged',
-            'include_version_in_menu': include_version,
+            'include_version_in_menu': result['include_version_in_menu'],
             'refreshed': refreshed,
             'unchanged': unchanged,
         })

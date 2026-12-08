@@ -177,10 +177,10 @@ def _listing_icon_verdicts(el, reg: dict, icons_dir: str,
     {}. Never raises."""
     # The icon lives at `.icons/<stem>.<ext>` where the stem is the .desktop
     # entry's basename (the desktop id) — NOT the AppImage file's name. An
-    # in-place first-run file keeps its own path (and its own name) while
+    # in-place sync file keeps its own path (and its own name) while
     # its .desktop and icon are written under the embedded-name stem, so a
-    # basename probe finds nothing for exactly the apps the first-run
-    # sweep integrates.
+    # basename probe finds nothing for exactly the apps the startup sync
+    # integrates.
     desktop = getattr(el, 'desktop_file_path', None) or ''
     stem = os.path.splitext(os.path.basename(desktop))[0] if desktop else ''
     if not stem:

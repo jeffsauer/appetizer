@@ -12,6 +12,30 @@ export function run() {
   check("already result", already.ok === true && already.result === "already-integrated", JSON.stringify(already))
   check("already app mapped", already.app && already.app.path.includes("neovim.appimage"))
 
+  // ---- the additive icons key (the integrate verb's automatic icon pass) ----
+  // Tolerant parse: the frozen captures predate the key, so the check builds
+  // the doc in-line. Anything unusable is dropped, never made up.
+  const iconsDoc = Model.parseActionJson(JSON.stringify({
+    schema_version: 1, result: "integrated",
+    folder: "/home/u/AppImages",
+    app: { name: "X", path: "/home/u/AppImages/x.appimage" },
+    message: "ok",
+    duplicates: null,
+    icons: [
+      { stem: "x", name: "X", verdict: "restored",
+        icon_file: "/home/u/AppImages/.icons/x.png",
+        desktop_file_path: "/home/u/.local/share/applications/x.desktop",
+        error: "" },
+      { stem: "", name: "Garbage", verdict: "present" }
+    ]
+  }))
+  check("integrate action doc: the additive icons key rides through",
+    iconsDoc.ok === true && iconsDoc.icons.length === 1
+      && iconsDoc.icons[0].verdict === "restored"
+      && iconsDoc.icons[0].iconFile === "/home/u/AppImages/.icons/x.png"
+      && iconsDoc.icons[0].desktopFilePath === "/home/u/.local/share/applications/x.desktop",
+    JSON.stringify(iconsDoc.icons))
+
   const errDoc = Model.parseActionJson(cap("error.json"))
   check("error doc result", errDoc.ok === false && errDoc.result === "error")
   check("error doc message", errDoc.error.includes("AppImage not integrated"), errDoc.error)

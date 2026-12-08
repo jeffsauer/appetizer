@@ -16,8 +16,8 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from cli_support import InProcessCliMixin
 from helpers import (FakeXDGTestCase, FixtureHTTPServer, download_fixture)
+from cli_support import InProcessCliMixin
 
 from omarchy_appimage import cli, constants, launch, net, utils
 from omarchy_appimage import settings as appimage_settings
@@ -411,3 +411,113 @@ class FixtureCliTests(FakeXDGTestCase):
         listed = json.loads(
             self.run_cli('--list-installed', '--json').stdout)['installed']
         self.assertEqual(len(listed), 1)
+
+
+class IntegrateIconVerificationTests(FakeXDGTestCase):
+    """The --integrate verb's automatic icon pass.
+
+    Every integration triggers the same icon verification --clean-menu
+    runs, with no user action and no prompts: every plugin-owned entry
+    (a recorded install or a hand-placed AppImage in the managed folder)
+    is verified against its AppImage — a missing or refused icon is
+    restored and the menu entry re-pointed."""
+
+    def setUp(self):
+        super().setUp()
+        fixture = download_fixture()
+        if fixture is None:
+            self.skipTest('fixture download unavailable')
+        self.fixture = fixture
+        self.downloads = os.path.join(self.sandbox, 'downloads')
+        os.makedirs(self.downloads, exist_ok=True)
+
+    def _fresh_fixture(self, name='nvim.appimage', extra=b'') -> str:
+        path = os.path.join(self.downloads, name)
+        shutil.copyfile(self.fixture, path)
+        if extra:
+            with open(path, 'ab') as f:
+                f.write(extra)
+        return path
+
+    def _hand_placed(self, desktop_name='handplaced', app_name='Hand Placed',
+                     icon_present=True):
+        """A hand-placed AppImage: no apps.ini record, .desktop written
+        by hand, the AppImage copied into the managed folder. The icon is
+        left missing unless `icon_present`."""
+        os.makedirs(self.managed_dir, exist_ok=True)
+        appimage = os.path.join(self.managed_dir, desktop_name + '.appimage')
+        shutil.copyfile(self.fixture, appimage)
+        os.chmod(appimage, 0o755)
+        icon = os.path.join(self.managed_dir, '.icons',
+                            desktop_name + '.png')
+        desktop = os.path.join(self.applications_dir,
+                               desktop_name + '.desktop')
+        os.makedirs(self.applications_dir, exist_ok=True)
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name={app_name}
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={icon}
+Type=Application
+Terminal=false
+''')
+        if icon_present:
+            os.makedirs(os.path.dirname(icon), exist_ok=True)
+            from omarchy_appimage.extractor import read_icon_in_place
+            data = read_icon_in_place(self.fixture)
+            Path(icon).write_bytes(data)
+        return appimage, desktop, icon
+
+    def _verdict_for(self, doc, stem):
+        for v in doc['icons']:
+            if v['stem'] == stem:
+                return v
+        self.fail(f'no icon verdict for {stem}: {doc["icons"]!r}')
+
+    def test_integrate_restores_a_hand_placed_entry_missing_its_icon(self):
+        appimage, desktop, icon = self._hand_placed(icon_present=False)
+        appimage_bytes_before = Path(appimage).read_bytes()
+
+        # the fixture with a trailing byte: different content, so the
+        # install does not classify the hand-placed entry as installed
+        src = self._fresh_fixture(extra=b'x')
+        result = self.run_cli('--integrate', src, '--yes', '--json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload['result'], 'integrated')
+        self.assertIn('icons', payload)
+        verdict = self._verdict_for(payload, 'handplaced')
+        self.assertEqual(verdict['verdict'], 'restored')
+        self.assertTrue(os.path.isfile(icon))
+        # the restored icon is the fixture's own PNG, not a fabricated file
+        with open(icon, 'rb') as f:
+            self.assertEqual(f.read(4), b'\x89PNG')
+        # the AppImage file is untouched
+        self.assertEqual(Path(appimage).read_bytes(), appimage_bytes_before)
+        # no apps.ini record is created for the hand-placed entry
+        records = [rec for _s, rec in Config.iter_app_records()]
+        self.assertEqual([rec for rec in records
+                          if rec.get('name') == 'Hand Placed'], [])
+
+    def test_integrate_plain_mode_prints_the_icons_line(self):
+        # the plain (non-json) integrate prints the one-line icon summary
+        self._hand_placed(icon_present=False)
+        src = self._fresh_fixture(extra=b'x')
+        result = self.run_cli('--integrate', src, '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('icons: Restored 1 icon from its AppImage.',
+                      result.stdout)
+
+    def test_integrate_carries_the_icons_key_and_leaves_fresh_entries_present(self):
+        src = self._fresh_fixture()
+        result = self.run_cli('--integrate', src, '--yes', '--json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload['result'], 'integrated')
+        self.assertIn('icons', payload)
+        verdict = self._verdict_for(payload, 'neovim')
+        self.assertEqual(verdict['verdict'], 'present')
+        icon = os.path.join(self.managed_dir, '.icons', 'neovim.png')
+        self.assertEqual(verdict['icon_file'], icon)

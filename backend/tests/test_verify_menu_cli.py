@@ -18,9 +18,6 @@ from test_icon import build_png
 
 from omarchy_appimage.icon import sanitize_icon as _sanitize_icon, retained_bytes as _retained_bytes
 
-STATE_REL = os.path.join('io.github.jeffsauer.appimage-bar-widget',
-                         'first-run-integrated.json')
-
 from omarchy_appimage.desktop_entry import DesktopEntry
 from omarchy_appimage.provider import AppImageListElement, InstalledStatus
 from omarchy_appimage.ini_config import Config
@@ -410,14 +407,14 @@ class MutationHookTests(FakeXDGTestCase):
                      doc['duplicates']['duplicates'][0]['entries']}
         self.assertEqual(remaining, {'user-one.desktop', 'user-two.desktop'})
 
-    def test_first_run_doc_carries_the_scan_verdict(self):
+    def test_sync_doc_carries_the_scan_verdict(self):
         fixture = download_fixture()
         if fixture is None:
             self.skipTest('fixture download unavailable')
         os.makedirs(self.managed_dir, exist_ok=True)
         source = os.path.join(self.managed_dir, 'nvim.appimage')
         shutil.copyfile(fixture, source)
-        proc = self.run_cli('--first-run-integrate', '--json')
+        proc = self.run_cli('--sync', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = json.loads(proc.stdout)
         self.assertEqual(doc['result'], 'done')
@@ -522,9 +519,10 @@ X-AppImage-Version=1.0
         self.assertTrue(os.path.isfile(
             os.path.join(self.applications_dir, 'fakeapp.desktop')))
 
-    def test_duplicate_group_keeps_plugin_owned_entry_and_removes_user(self):
-        # Both live, same display name: the plugin-owned entry is the
-        # keeper; the user entry is removed; icon and record stay put.
+    def test_duplicate_group_keeps_recorded_entry_and_removes_user(self):
+        # Both live, same display name: the recorded entry is the keeper;
+        # the hand-placed, unrecorded entry is removed; icon and record
+        # stay put.
         appimage, desktop, icon = self._recorded_entry()
         user_app = os.path.join(self.managed_dir, 'user.appimage')
         Path(user_app).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02')
@@ -564,7 +562,7 @@ X-AppImage-Version=1.0
 
     def test_job_owned_entry_is_skipped_not_fatal(self):
         # A stale plugin-owned entry (a live job owns it, so it must stay)
-        # plus a stale plain user entry (plain stale, must go).
+        # plus a stale unrecorded entry (plain stale, must go).
         appimage, desktop, icon = self._recorded_entry()
         desktop_id = os.path.basename(desktop)
         jobs.write_job(desktop_id, {
@@ -582,7 +580,7 @@ X-AppImage-Version=1.0
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = json.loads(proc.stdout)
-        # the job-owned plugin entry is skipped; the user entry is removed
+        # the job-owned plugin entry is skipped; the unrecorded entry is removed
         self.assertEqual(len(doc['skipped']), 1)
         self.assertEqual(doc['skipped'][0]['path'], desktop)
         self.assertEqual(len(doc['removed']), 1)
@@ -959,6 +957,42 @@ X-AppImage-Version=1.0
         self.assertIsNotNone(_sanitize_icon(data, fmt))
         self.assertEqual(DesktopEntry(path=desktop).Icon, icon)
 
+    def test_missing_hand_set_icon_is_repaired(self):
+        # A hand-set Icon whose file no longer exists is a broken choice,
+        # not a deliberate one: the same restore/re-point the plugin gives
+        # a missing plugin-owned icon. The hand-set path is never kept.
+        appimage, desktop, icon = self._fixture_entry()
+        hand_icon = os.path.join(self.home, 'gone-hand-set.png')
+        entry = DesktopEntry(path=desktop)
+        entry.Icon = hand_icon
+        entry.write_file(desktop)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'nvim')
+        self.assertEqual(verdict['verdict'], 'restored')
+        self.assertEqual(verdict['icon_file'], icon)
+        self.assertEqual(self._desktop_icon(desktop), icon)
+        self.assertEqual(self._record()['icon_path'], icon)
+        self.assertFalse(os.path.exists(hand_icon))
+
+    def test_missing_hand_set_icon_without_image_icon_falls_back(self):
+        # The AppImage ships no icon and the hand-set Icon is missing:
+        # the menu must not keep pointing at a broken file.
+        appimage, desktop, icon = self._recorded_entry()
+        hand_icon = os.path.join(self.home, 'gone-hand-set.png')
+        entry = DesktopEntry(path=desktop)
+        entry.Icon = hand_icon
+        entry.write_file(desktop)
+        Path(icon).unlink()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
+        self.assertEqual(self._desktop_icon(desktop), 'applications-other')
+        self.assertEqual(self._record()['icon_path'], '')
+
     def _read_icon(self, path):
         data, fmt = _retained_bytes(path)
         self.assertIsNotNone(data)
@@ -1023,8 +1057,12 @@ X-AppImage-Version=1.0
         self.assertTrue(os.path.isfile(hand_icon))
         self.assertEqual(self._record()['icon_path'], old_icon_path)
 
-    def test_user_entry_is_skipped_entirely(self):
-        # A hand-written entry (no apps.ini record): not ours to manage.
+    def test_hand_placed_entry_is_plugin_owned(self):
+        # An AppImage placed in the managed folder before the plugin knew
+        # about it (no apps.ini record) is plugin-owned: its icon is
+        # verified and the AppImage is never modified. The .desktop stays
+        # pointing at the hand-written fallback — the AppImage ships no
+        # icon, so nothing is written.
         appimage = self._fake_appimage('user.appimage')
         desktop = os.path.join(self.applications_dir, 'user.desktop')
         Path(desktop).write_text(f'''[Desktop Entry]
@@ -1039,11 +1077,67 @@ Terminal=false
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = json.loads(proc.stdout)
         verdict = self._verdict_for(doc, 'user')
-        self.assertEqual(verdict['verdict'], 'skipped-user')
+        self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
+        self.assertEqual(self._desktop_icon(desktop), 'applications-other')
         self.assertTrue(os.path.isfile(desktop))
-        # no apps.ini record was created for a hand-written entry
+        # no apps.ini record was created for a hand-placed entry
         records = [rec for _section, rec in Config.iter_app_records()]
         self.assertEqual(records, [])
+
+    def test_hand_placed_entry_is_restored_from_the_appimage(self):
+        # The real fixture AppImage ships a PNG icon: a hand-placed entry
+        # whose .icons file is missing gets it back, byte for byte, and
+        # its .desktop is re-pointed at the restored file. No record is
+        # created — the entry is simply managed like any plugin-owned one.
+        fixture = download_fixture()
+        if fixture is None:
+            self.skipTest('fixture download unavailable')
+        os.makedirs(self.managed_dir, exist_ok=True)
+        appimage = os.path.join(self.managed_dir, 'nvim.appimage')
+        shutil.copy(fixture, appimage)
+        os.chmod(appimage, 0o755)
+        desktop = os.path.join(self.applications_dir, 'nvim.desktop')
+        icon = os.path.join(self.managed_dir, '.icons', 'nvim.png')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name=Neovim
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={icon}
+Type=Application
+Terminal=false
+''')
+        appimage_bytes_before = Path(appimage).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'nvim')
+        self.assertEqual(verdict['verdict'], 'restored')
+        self.assertEqual(verdict['icon_file'], icon)
+        self.assertTrue(os.path.isfile(icon))
+        self.assertEqual(self._desktop_icon(desktop), icon)
+        self.assertEqual(Path(appimage).read_bytes(), appimage_bytes_before)
+        records = [rec for _section, rec in Config.iter_app_records()]
+        self.assertEqual(records, [])
+
+    def test_unjudgeable_entry_is_skipped_user(self):
+        # A plugin-flavored entry whose .desktop cannot be read as
+        # AppImage-derived with a provable target (a bare X-AppImage-Name
+        # marker, no target): ownership cannot be proven, so it rides
+        # skipped-user rather than being managed.
+        desktop = os.path.join(self.applications_dir, 'marker.desktop')
+        Path(desktop).write_text('''[Desktop Entry]
+Name=Marker App
+Exec=/usr/bin/marker
+X-AppImage-Name=Marker App
+Type=Application
+Terminal=false
+''')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'marker')
+        self.assertEqual(verdict['verdict'], 'skipped-user')
+        self.assertTrue(os.path.isfile(desktop))
 
     # removal-phase interaction --------------------------------------------
 
@@ -1253,3 +1347,48 @@ class RefreshMenuNamesTests(FakeXDGTestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn('1 menu entry', proc.stdout)
         self.assertEqual(self._name_of(entry), 'Fake App')
+
+
+class IconNeverRaisesTests(FakeXDGTestCase):
+    """The icons pass is additive and runs inside the automatic flows
+    (first run, integrate): it must never raise, wherever an entry or
+    the tree is broken."""
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.applications_dir, exist_ok=True)
+
+    def test_corrupt_entry_is_a_reported_error_not_a_crash(self):
+        import omarchy_appimage.commands.verify_menu as vm
+        missing = os.path.join(self.managed_dir, 'ghost.appimage')
+        verdicts, actions = vm._plan_icons(
+            [{'name': 'Broken'},
+             {'path': os.path.join(self.applications_dir, 'ghost.desktop'),
+              'name': 'NoAppImage',
+              'execTarget': missing,
+              'kind': 'plugin', 'in_managed': True}],
+            set(), {}, [])
+        self.assertEqual(len(verdicts), 2)
+        self.assertEqual(len(actions), 2)
+        # The corrupt entry degrades to a reported error verdict — and
+        # the well-formed entry still plans.
+        self.assertEqual(verdicts[0]['verdict'], 'error')
+        self.assertEqual(verdicts[0]['desktop_file_path'], '')
+        self.assertEqual(actions[0], None)
+        self.assertEqual(verdicts[1]['verdict'], 'error')
+        self.assertIn('missing on disk', verdicts[1]['error'])
+        self.assertEqual(actions[1], None)
+
+    def test_plan_stage_exception_degrades_to_empty_result(self):
+        from unittest.mock import patch
+        import omarchy_appimage.commands.verify_menu as vm
+        with patch('omarchy_appimage.commands.verify_menu._plan_icons',
+                   side_effect=RuntimeError('boom')):
+            self.assertEqual(vm.icons_for_menu(), [])
+
+    def test_collect_stage_exception_degrades_to_empty_result(self):
+        from unittest.mock import patch
+        import omarchy_appimage.commands.verify_menu as vm
+        with patch('omarchy_appimage.commands.verify_menu._collect_entries',
+                   side_effect=RuntimeError('boom')):
+            self.assertEqual(vm.icons_for_menu(), [])

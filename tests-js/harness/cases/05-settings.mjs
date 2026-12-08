@@ -94,6 +94,48 @@ export function run() {
     && Model.settingsQueueRefreshesNames(["appimages_default_folder=/opt/apps"]) === false
     && Model.settingsQueueRefreshesNames([]) === false)
 
+  // The clean-menu document rides the folder-change save: the status line
+  // names what the cleanup did. A "cleaned"/"skipped" outcome carries the
+  // backend's own message; a no-op cleanup carries nothing to say.
+  const cleaned = Model.parseActionJson(JSON.stringify({
+    schema_version: 1, result: "cleaned",
+    message: "Removed 37 menu entries.",
+    removed: [{ path: "/x/a.desktop", name: "A", kind: "plugin",
+                reason: "outside-managed-folder", icon_deleted: true,
+                record_deleted: true }],
+    kept: [], skipped: [], icons: []
+  }))
+  check("cleanMenuStatus: a removal names it",
+    cleaned.ok === true && cleaned.result === "cleaned"
+    && Model.cleanMenuStatus(cleaned) === "Removed 37 menu entries.",
+    JSON.stringify(cleaned))
+
+  const skippedClean = Model.parseActionJson(JSON.stringify({
+    schema_version: 1, result: "skipped",
+    message: "Skipped 1 menu entry — owned by a running update.",
+    removed: [], kept: [], skipped: [{ path: "/x/a.desktop" }], icons: []
+  }))
+  check("cleanMenuStatus: a skipped entry names it",
+    skippedClean.ok === true && skippedClean.result === "skipped"
+    && Model.cleanMenuStatus(skippedClean) === "Skipped 1 menu entry — owned by a running update.",
+    JSON.stringify(skippedClean))
+
+  const nothingClean = Model.parseActionJson(JSON.stringify({
+    schema_version: 1, result: "nothing", message: "Nothing to clean.",
+    removed: [], kept: [], skipped: [], icons: []
+  }))
+  check("cleanMenuStatus: a no-op cleanup says nothing",
+    nothingClean.ok === true && nothingClean.result === "nothing"
+    && Model.cleanMenuStatus(nothingClean) === "",
+    JSON.stringify(nothingClean))
+
+  const errored = Model.parseActionJson(JSON.stringify({
+    schema_version: 1, result: "error", error: "cannot read the managed folder"
+  }))
+  check("cleanMenuStatus: an error document says nothing",
+    errored.ok === false && Model.cleanMenuStatus(errored) === "",
+    JSON.stringify(errored))
+
   const revisionAfterFirst = Model.state.settingsRevision
   Model.applySettings({ enabled: false, intervalMinutes: 60, delayMinutes: 0 })
   check("applySettings bumps revision", Model.state.settingsRevision === revisionAfterFirst + 1

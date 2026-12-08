@@ -31,7 +31,8 @@ from .envelope import (EXIT_OK, EXIT_USAGE, OperationError, UsageError,
 from .urls import (_as_url, _auto_set_source, _classify_integrate_url,
                    _glob_for_version, _is_url, _lookup_release_asset,
                    _update_source_chosen)
-from .verify_menu import duplicates_for_mutation
+from .verify_menu import (duplicates_for_mutation, icons_for_menu,
+                         icons_message, icon_errors)
 
 
 def _get_file_from_args(args) -> str:
@@ -277,6 +278,13 @@ def cmd_integrate(args: list) -> int:
         if list_element.desktop_entry:
             list_element.name = list_element.desktop_entry.getName()
 
+        # Additive, best-effort: the same icon pass --clean-menu runs —
+        # every plugin-owned entry (recorded installs and hand-placed
+        # AppImages in the managed folder) is verified against its
+        # AppImage, whatever was just integrated. Never gates the
+        # integration and never fails it.
+        icons = icons_for_menu()
+
         message = f'{list_element.file_path} was integrated successfully'
         if json_output:
             doc = {
@@ -285,13 +293,20 @@ def cmd_integrate(args: list) -> int:
                 'message': message,
                 'app': _make_app_json(list_element),
             }
-            # additive: the duplicate menu-entry scan (never raises)
+            # additive: the duplicate menu-entry scan and the icon pass
+            # (both never raise)
             dups = duplicates_for_mutation()
             if dups is not None:
                 doc['duplicates'] = dups
+            doc['icons'] = icons
             _print_json(doc)
         else:
             print(message)
+            line = icons_message(icons)
+            if line:
+                print(f'  icons: {line}')
+            for verdict in icon_errors(icons):
+                print(f'  ! {verdict.get("name") or "?"}  — {verdict.get("error")}')
         return EXIT_OK
     finally:
         if tmp_cleanup:

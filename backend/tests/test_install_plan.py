@@ -448,7 +448,7 @@ class IncludeVersionInMenuTests(InstallPlanTestCase):
 
 
 class InPlaceInstallTests(InstallPlanTestCase):
-    """In-place integration (the first-run scan): the file keeps its own
+    """In-place integration (the startup sync): the file keeps its own
     path and bytes. Only the .desktop entry, the icon and the apps.ini
     record are written."""
 
@@ -551,7 +551,7 @@ class InPlaceInstallTests(InstallPlanTestCase):
 
     def test_commit_leaves_no_binary_copy_and_no_source_left_behind(self):
         # the source sits inside the managed folder, like the real
-        # first-run scan — the file must survive the install untouched
+        # startup sync — the file must survive the install untouched
         os.makedirs(self.managed_dir, exist_ok=True)
         source_in_managed = os.path.join(self.managed_dir, 'demo.appimage')
         os.rename(self.source, source_in_managed)

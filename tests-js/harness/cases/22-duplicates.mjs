@@ -72,7 +72,7 @@ export function run() {
       && Model.parseDuplicates({ result: "clean", checked: 4, skipped: [], duplicates: [] })
       .duplicates.length === 0)
 
-  // ---- passthrough on the action and first-run parse layers
+  // ---- passthrough on the action and sync parse layers
   const action = Model.parseActionJson(JSON.stringify({
     schema_version: 1, result: "removed", message: "gone", app: null,
     duplicates: scanDoc }))
@@ -81,16 +81,16 @@ export function run() {
       && action.duplicates.duplicates[0].entries[0].path === "/apps/a.desktop",
     JSON.stringify(action.duplicates))
 
-  const firstRun = Model.parseFirstRunJson(JSON.stringify({
-    schema_version: 1, result: "done", first_run: true, folder: "/f",
+  const sync = Model.parseSyncJson(JSON.stringify({
+    schema_version: 1, result: "done", folder: "/f",
     summary: { total: 1, integrated: 1, skipped: 0, failed: 0 },
     integrated: [], already_integrated: [], failed: [],
     duplicates: scanDoc }))
-  check("first-run parse: the duplicates scan verdict rides through",
-    firstRun.duplicates !== null && firstRun.duplicates.checked === 4
-      && firstRun.duplicates.duplicates[0].entries.length === 2
-      && firstRun.duplicates.outsideManagedFolder.length === 1,
-    JSON.stringify(firstRun.duplicates))
+  check("sync parse: the duplicates scan verdict rides through",
+    sync.duplicates !== null && sync.duplicates.checked === 4
+      && sync.duplicates.duplicates[0].entries.length === 2
+      && sync.duplicates.outsideManagedFolder.length === 1,
+    JSON.stringify(sync.duplicates))
 
   const noDuplicates = Model.parseActionJson(JSON.stringify({
     schema_version: 1, result: "integrated", message: "ok", app: null }))

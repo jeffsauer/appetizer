@@ -57,9 +57,9 @@ export function run() {
     JSON.stringify({ base: based.iconBase, safe: based.iconSafe }))
 
   // The stem is the .desktop entry's basename (the desktop id), not the
-  // AppImage file's name — a first-run in-place file keeps its own name
+  // AppImage file's name — a sync in-place file keeps its own name
   // while its .desktop and icon are written under the embedded-name stem.
-  const firstRun = Model.parseListJson(JSON.stringify({
+  const sync = Model.parseListJson(JSON.stringify({
     schema_version: 1,
     installed: [{
       name: "X", desktop_id: "my_app.desktop",
@@ -68,8 +68,8 @@ export function run() {
     }]
   })).items[0]
   check("the icon stem is the desktop id, not the file basename",
-    firstRun.iconBase === "/x/.icons/my_app",
-    JSON.stringify(firstRun.iconBase))
+    sync.iconBase === "/x/.icons/my_app",
+    JSON.stringify(sync.iconBase))
 
   // Old backend (no desktop_id): the path-basename rule is kept — its
   // gate also used it, and it emits no verdict anyway.

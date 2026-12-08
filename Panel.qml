@@ -638,8 +638,14 @@ Panel {
       if (result.ok) {
         var action = Model.parseActionJson(result.stdout)
         if (action.result === "integrated") {
-          Model.setStatus(Model.formatCount(action.app && action.app.name
-            ? action.app.name : trimmed, strings.statusIntegrated))
+          // The same icon pass --clean-menu runs rides the document; the
+          // status line says when it changed something.
+          var status = Model.formatCount(action.app && action.app.name
+            ? action.app.name : trimmed, strings.statusIntegrated)
+          var iconsNote = Model.iconsChangeNote(action.icons)
+          if (iconsNote !== "")
+            status += " · " + iconsNote
+          Model.setStatus(status)
         } else if (action.result === "already-integrated") {
           Model.setStatus(strings.statusAlreadyIntegrated)
         } else {
@@ -794,9 +800,16 @@ Panel {
   }
 
   // Re-read --settings from the backend so the card shows truth (opening
-  // the card, and the tail of saveSettings, both land here).
-  function loadSettingsCard() {
-    if (backendCommand.length === 0 || settingsBusy) return
+  // the card, and the tail of saveSettings, both land here). The optional
+  // `onDone` is called once the read has settled, so a folder-change save
+  // can chain the re-list AFTER the single flight is idle (a synchronous
+  // refresh() from settleSettingsSave would hit the busy path and be
+  // silently dropped).
+  function loadSettingsCard(onDone) {
+    if (backendCommand.length === 0 || settingsBusy) {
+      if (typeof onDone === "function") onDone()
+      return
+    }
     settingsBusy = true
     syncFromModel()
     callBackend(["--settings", "--json"], null, function(result) {
@@ -813,6 +826,7 @@ Panel {
       }
       mirrorEditFields()
       syncFromModel()
+      if (typeof onDone === "function") onDone()
     })
   }
 
@@ -856,18 +870,57 @@ Panel {
   // files the listing can see. `options.status` sets the status line;
   // leave it unset when the refresh-menu-names call already reported an
   // error — the failure banner must not be overwritten by a success line.
+  //
+  // A folder change is the one save whose effect is not just a listing:
+  // the new folder must be brought to full state — every AppImage found
+  // there integrated, icons verified, names rewritten to match the
+  // version setting (the same work the startup sync does on every start) —
+  // and the menu must drop every entry the new folder does not own, or
+  // the desktop still shows apps the plugin no longer manages. Both ride
+  // the same chain, BEFORE the re-read and the re-list, so the rows the
+  // listing sees are the rows the menu offers.
   function settleSettingsSave(options) {
     options = options || {}
     settingsOpen = false
-    loadSettingsCard()
+    var folderChanged = pendingSettingRelist
+    pendingSettingRelist = false
     if (options.status) Model.setStatus(options.status)
     syncFromModel()
-    // The folder decides which files the listing sees: without a re-list
-    // the rows would keep the pre-save containment for a full visit.
-    if (pendingSettingRelist) {
-      pendingSettingRelist = false
-      refresh()
+    if (!folderChanged) {
+      loadSettingsCard()
+      return
     }
+    // First drop what the new folder does not own: --clean-menu is the
+    // verb whose removal rule is exactly the folder rule. Then sync the
+    // new folder — integrate, icons, names — so the menu lands in full
+    // state before the re-read and the re-list.
+    callBackend(["--clean-menu", "--yes", "--json"], null, function(cleanResult) {
+      var cleanStatus = ""
+      if (!cleanResult.ok) {
+        reportFailure(cleanResult, "clean-menu")
+      } else {
+        var action = Model.parseActionJson(cleanResult.stdout)
+        cleanStatus = Model.cleanMenuStatus(action)
+      }
+      callBackend(["--sync", "--json"], null, function(syncResult) {
+        var syncStatus = ""
+        if (!syncResult.ok) {
+          reportFailure(syncResult, "sync")
+        } else {
+          syncStatus = Model.syncStatus(Model.parseSyncJson(syncResult.stdout))
+        }
+        // The sync's line wins when it says something; a no-op sync keeps
+        // the cleanup's line (or the caller's own status).
+        var status = syncStatus !== "" ? syncStatus
+          : cleanStatus !== "" ? cleanStatus : ""
+        if (status !== "") Model.setStatus(status)
+        // The re-read lands first (it is what re-reads the store the listing
+        // shows, and what reschedules the service's check timer), and the
+        // re-list runs in its callback — a synchronous refresh() here would
+        // hit the busy path and be silently dropped.
+        loadSettingsCard(function() { refresh() })
+      })
+    })
   }
 
   function runNextSettingSave() {
@@ -877,8 +930,10 @@ Panel {
       settingsBusy = false
       // The version suffix lives in the installed entries' Name, so a
       // toggle of the setting re-writes every entry before the panel
-      // settles — the menu must not keep the pre-save names.
-      if (pendingSettingRefreshNames) {
+      // settles — the menu must not keep the pre-save names. The sync is
+      // the same rewrite for a folder change (it rewrites names after
+      // the scan), so the standalone call is redundant there.
+      if (pendingSettingRefreshNames && !pendingSettingRelist) {
         pendingSettingRefreshNames = false
         callBackend(["--refresh-menu-names", "--json"], null, function(result) {
           if (!result.ok) {
@@ -890,6 +945,10 @@ Panel {
         })
         return
       }
+      // A folder change rides its own sync, which rewrites names itself —
+      // no standalone --refresh-menu-names call, and the stale flag is
+      // consumed so a later save does not re-run one.
+      pendingSettingRefreshNames = false
       settleSettingsSave({ status: strings.settingsSaved })
       return
     }

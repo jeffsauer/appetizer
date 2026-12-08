@@ -1,71 +1,52 @@
-# first_run.py — the --first-run-integrate verb.
+# sync.py — the --sync verb: the startup sync the shell runs on every start.
 # Released under the GNU GPL-3.0 — see the repo's LICENSE for terms.
 #
-# First-run auto-integration: a machine never touched by this plugin has
-# neither a sentinel nor an apps.ini record, so the first --first-run-
-# integrate call scans the configured default folder and integrates every
-# AppImage found there, in place — a file keeps its own path and bytes,
-# only its .desktop entry, icon and apps.ini record are written. Already
-# integrated files are skipped, per-file failures are reported in the
-# summary and never raised: the shell's startup path must stay alive no
-# matter how many images are in the folder.
+# On every start the shell runs one --sync: the managed folder is scanned
+# and every AppImage found there is integrated in place (missing files only),
+# then every plugin-owned entry's icon is verified against its AppImage —
+# the same pass --clean-menu runs, no user action and no prompts — and every
+# installed menu entry's Name is rewritten to match the
+# include_version_in_menu setting. The panel then re-reads --settings and
+# re-lists. A folder change runs the same sync immediately for the new
+# folder, before the menu is re-read.
 #
-# The sentinel (state dir, first-run-integrated.json) is written once the
-# scan completes over a non-empty folder — even when individual files
-# failed — so a permanently broken image does not make the plugin re-scan
-# on every startup. A scan that found no files (a missing or empty
-# folder) stamps no sentinel: the next start re-runs the sweep, which is
-# cheap and lets files dropped into the folder later integrate. The
-# sentinel is never written before the scan completes. Deleting it is
-# the explicit way to re-run the sweep.
+# Every file the scan integrates keeps its own path and bytes — only its
+# .desktop entry, icon and apps.ini record are written. Already-integrated
+# files are skipped; per-file failures are reported in the document and
+# never raised: the shell's startup path must stay alive no matter how
+# many images are in the folder.
 
-import json
 import logging
 import os
-import time
 
-from .. import constants, settings, utils
+from .. import constants, settings
 from ..provider import AppImageListElement, AppImageUpdateLogic
 from .envelope import (EXIT_OK, OperationError, _print_json,
-                       _reject_unknown_options, appimage_provider)  # noqa: F401
-from .verify_menu import duplicates_for_mutation
-
-# The sentinel's own shape: a tiny JSON document, like last-sweep.
-SENTINEL_VERSION = 1
+                       _reject_unknown_options, appimage_provider)
+from .verify_menu import (duplicates_for_mutation, icons_for_menu,
+                         icons_message, icon_errors, refresh_menu_names)
 
 
-def first_run_sentinel_path() -> str:
-    """The first-run marker, in the plugin state dir (never /tmp)."""
+def _stale_sentinel_path() -> str:
+    """The retired first-run sentinel's path — removed best-effort below."""
     return os.path.join(constants.plugin_state_dir(),
                         'first-run-integrated.json')
 
 
-def _read_sentinel():
-    """(version, epoch) out of the stamp, or None when it cannot say.
+def _remove_stale_sentinel():
+    """Best-effort removal of the retired first-run sentinel, if any.
 
-    A missing, unreadable or loosely shaped sentinel reads as absent:
-    the safe direction is always one extra (idempotent) scan."""
+    The sentinel was the one-shot-per-machine gate of the old design; it
+    is gone. A leftover file is inert state that must not survive under a
+    name nothing reads. A removal failure is logged and never raised — the
+    file costs nothing but a byte of stale state."""
     try:
-        with open(first_run_sentinel_path(), 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get('v'), int) \
-                and not isinstance(data.get('v'), bool):
-            return data.get('v'), data.get('at')
-    except Exception:
+        os.remove(_stale_sentinel_path())
+        logging.info('sync: removed the retired first-run sentinel')
+    except FileNotFoundError:
         pass
-    return None
-
-
-def _write_sentinel():
-    """Stamp the marker. Advisory: a write failure never aborts the scan —
-    the next call would simply re-scan and skip the landed files."""
-    try:
-        utils.atomic_write(
-            first_run_sentinel_path(),
-            json.dumps({'v': SENTINEL_VERSION,
-                        'at': float(time.time())}).encode('utf-8'))
     except OSError as e:
-        logging.debug('first-run scan: could not stamp the sentinel: %s', e)
+        logging.warning('sync: could not remove the retired sentinel: %s', e)
 
 
 def _folder_appimages() -> tuple:
@@ -122,7 +103,7 @@ def _installed_map() -> dict:
             except OSError:
                 continue
     except Exception as e:
-        logging.warning('first-run scan: could not read the installed '
+        logging.warning('sync: could not read the installed '
                         'listing: %s', e)
     return found
 
@@ -136,24 +117,11 @@ def _summary_of(candidates, integrated, skipped, failed):
     }
 
 
-def cmd_first_run_integrate(args: list) -> int:
+def cmd_sync(args: list) -> int:
     _reject_unknown_options(args, {'--json'})
     json_output = '--json' in args
 
-    if _read_sentinel() is not None:
-        doc = {
-            'schema_version': constants.JSON_SCHEMA_VERSION,
-            'result': 'skipped',
-            'first_run': False,
-            'folder': settings.appimages_folder(),
-            'summary': {'total': 0, 'integrated': 0, 'skipped': 0,
-                        'failed': 0},
-            'integrated': [],
-            'already_integrated': [],
-            'failed': [],
-        }
-        _print_result(doc, json_output, skipped_only=True)
-        return EXIT_OK
+    _remove_stale_sentinel()
 
     folder, candidates = _folder_appimages()
     integrated = []
@@ -190,32 +158,37 @@ def cmd_first_run_integrate(args: list) -> int:
                 'name': el.name,
                 'desktop_file_path': el.desktop_file_path or '',
             })
-        except Exception as e:  # per-file failure, never aborts the sweep
-            logging.warning('first-run scan: could not integrate %s: %s',
-                            path, e)
+        except Exception as e:  # per-file failure, never aborts the scan
+            logging.warning('sync: could not integrate %s: %s', path, e)
             failed.append({'file_path': path, 'error': str(e)})
 
-    # Only a non-empty scan stamps the sentinel: a scan that found no
-    # files (missing or empty folder) leaves no trace, so the next start
-    # re-runs the sweep and integrates anything the user has dropped in
-    # since. Per-file failures still land the sentinel — the failures are
-    # reported in the document (and surfaced by the service), not re-tried.
-    if candidates:
-        _write_sentinel()
+    # Additive, best-effort: every plugin-owned entry is verified against
+    # its AppImage — a missing or refused icon is restored and the .desktop
+    # Icon rewritten. Never gates the rest of the pass and never fails the
+    # sync.
+    icons = icons_for_menu()
+
+    # Every installed menu entry's Name is rewritten to match the
+    # include_version_in_menu setting — the menu must show the version
+    # suffix (or none) the saved setting asks for, for ALL the AppImages
+    # the menu carries, not just the freshly integrated ones.
+    names = refresh_menu_names()
 
     doc = {
         'schema_version': constants.JSON_SCHEMA_VERSION,
         'result': 'done',
-        'first_run': True,
         'folder': folder,
         'summary': _summary_of(candidates, integrated, already_integrated,
                                failed),
         'integrated': integrated,
         'already_integrated': already_integrated,
         'failed': failed,
+        'names': {'refreshed': len(names['refreshed']),
+                  'unchanged': names['unchanged']},
+        'icons': icons,
     }
     # Additive, best-effort: the duplicate menu-entry scan rides the done
-    # document. It never gates the sentinel and never fails the sweep.
+    # document. It never gates the sync and never fails it.
     dups = duplicates_for_mutation()
     if dups is not None:
         doc['duplicates'] = dups
@@ -223,18 +196,14 @@ def cmd_first_run_integrate(args: list) -> int:
     return EXIT_OK
 
 
-def _print_result(doc, json_output, skipped_only=False):
+def _print_result(doc, json_output):
     if json_output:
         _print_json(doc)
         return
 
     folder = doc.get('folder') or ''
-    if skipped_only:
-        print(f'First-run integration: already ran ({folder}); skipped')
-        return
-
     summary = doc.get('summary', {})
-    print(f'First-run integration: {folder}')
+    print(f'Startup sync: {folder}')
     print(f'  integrated: {summary.get("integrated", 0)}')
     print(f'  already integrated (skipped): {summary.get("skipped", 0)}')
     print(f'  failed: {summary.get("failed", 0)}')
@@ -243,3 +212,14 @@ def _print_result(doc, json_output, skipped_only=False):
               f'(kept in place: {record.get("file_path")})')
     for record in doc.get('failed', []):
         print(f'    ! {record.get("file_path")}: {record.get("error")}')
+    names = doc.get('names', {})
+    refreshed = names.get('refreshed', 0)
+    if refreshed:
+        print(f'  names: rewrote {refreshed} menu entr{"y" if refreshed == 1 else "ies"} to match the version setting')
+    else:
+        print('  names: menu entries already match the version setting')
+    icon_line = icons_message(doc.get('icons') or [])
+    if icon_line:
+        print(f'  icons: {icon_line}')
+    for verdict in icon_errors(doc.get('icons') or []):
+        print(f'  ! {verdict.get("name") or "?"}  — {verdict.get("error")}')

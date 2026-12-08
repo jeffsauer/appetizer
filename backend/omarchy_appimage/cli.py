@@ -65,8 +65,7 @@ from .commands.settings import (FALSE_WORDS, TRUE_WORDS, _parse_bool_word,
                                 cmd_get_update_source, cmd_list_update_managers,
                                 cmd_pick_file, cmd_set_setting,
                                 cmd_set_update_source, cmd_settings)
-from .commands.first_run import (cmd_first_run_integrate,
-                                 first_run_sentinel_path)
+from .commands.sync import cmd_sync
 from .commands.verify_menu import (cmd_verify_menu_entries,
                                    cmd_remove_duplicate,
                                    cmd_clean_menu,
@@ -144,16 +143,16 @@ Commands:
   --settings               Show the current settings
   --set-setting <k>=<v>    Change one setting (e.g.
                            --set-setting update_check_enabled=false)
-  --first-run-integrate    Integrate every AppImage found in the managed
-                           folder, in place, on the first run only. Stamped
-                           into the state dir as first-run-integrated.json
-                           when the scan finds files; a scan that finds none
-                           leaves no stamp, so a later start re-runs and
-                           integrates anything dropped in since. Re-runs
-                           after a stamp are no-ops (delete the stamp to
-                           re-scan). Already integrated files are skipped;
-                           per-file failures are reported in the JSON
-                           document, never raised
+  --sync                   The startup sync the shell runs on every start
+                           and after every folder change: scan the managed
+                           folder, integrate every AppImage found there in
+                           place (missing files only), verify every
+                           plugin-owned entry's icon against its AppImage,
+                           and rewrite every installed menu entry's Name to
+                           match the include_version_in_menu setting.
+                           Already integrated files are skipped; per-file
+                           failures are reported in the JSON document, never
+                           raised
   --verify-menu-entries  List the duplicate AppImage menu entries (same
                            display Name or same AppImage target) found
                            under the user's applications directory. Pure
@@ -161,20 +160,26 @@ Commands:
                            mutation. Adds the additive `duplicates` key to
                            every mutating verb's JSON document as well
   --remove-duplicate ... Trash exactly one duplicate entry the scan
-                           reported: the .desktop file, and — only when
-                           plugin-owned — its .icons/ icon and apps.ini
-                           record. The AppImage itself is never touched,
-                           nor any other entry. An entry a live update job
-                           owns is refused, like --remove
-  --clean-menu            Delete stale and duplicate AppImage menu entries:
-                           stale = the entry's resolved .appimage target is
-                           missing on disk; duplicate = an entry in a
-                           same-name/same-target group that is not the kept
-                           one (a live plugin-owned entry beats a live user
-                           entry; a fully stale group goes whole). Entries a
-                           live update job owns are skipped. Same surgical
-                           rules as --remove-duplicate; the AppImage itself
-                           is never touched
+                           reported: the .desktop file, and — plugin-owned
+                           entries (an apps.ini record, or an AppImage in
+                           the managed folder) — its .icons/ icon and,
+                           when one exists, its apps.ini record. The
+                           AppImage itself is never touched, nor any
+                           other entry. An entry a live update job owns
+                           is refused, like --remove
+  --clean-menu            Delete stale and duplicate AppImage menu entries
+                           and verify every plugin-owned entry still has
+                           its icon: stale = the entry's resolved .appimage
+                           target is missing on disk; duplicate = an entry
+                           in a same-name/same-target group that is not
+                           the kept one (a live entry carrying an apps.ini
+                           record beats a live unrecorded entry; a fully
+                           stale group goes whole). Entries a live update
+                           job owns are skipped. Same surgical rules as
+                           --remove-duplicate; the AppImage itself is
+                           never touched. Anything whose AppImage lives in
+                           the managed folder is plugin-owned, however it
+                           was installed.
   --refresh-menu-names    Rewrite every installed menu entry's Name to
                            match the include_version_in_menu setting: on,
                            entries carrying a version get the " (<version>)"
@@ -222,7 +227,7 @@ COMMANDS = {
     'exec-with-scale': cmd_exec_with_scale,
     'settings': cmd_settings,
     'set-setting': cmd_set_setting,
-    'first-run-integrate': cmd_first_run_integrate,
+    'sync': cmd_sync,
     'verify-menu-entries': cmd_verify_menu_entries,
     'remove-duplicate': cmd_remove_duplicate,
     'clean-menu': cmd_clean_menu,

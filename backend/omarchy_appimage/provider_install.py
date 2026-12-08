@@ -128,7 +128,7 @@ class InstallMixin:
         an InternalError raised BEFORE the first write.
 
         `in_place` integrates a file that is already inside the managed
-        folder (the first-run scan): the file keeps its own path and bytes
+        folder (the startup sync): the file keeps its own path and bytes
         (no copy, no move, no rename), so only its .desktop entry, icon
         and apps.ini record are written. Desktop-id collisions are handled
         with a `_N` suffix on the embedded Name, never by renaming the
@@ -456,7 +456,7 @@ class InstallMixin:
         file becomes visible at its final name. It never fires in
         `in_place` mode, where no file is replaced.
 
-        `in_place` (the first-run scan) integrates a file that is already
+        `in_place` (the startup sync) integrates a file that is already
         inside the managed folder: it keeps its own path and bytes and
         only its .desktop entry, icon and apps.ini record are written.
         `reserved`, when given, is the caller's in-batch desktop-id set
