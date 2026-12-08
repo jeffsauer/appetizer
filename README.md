@@ -219,6 +219,16 @@ clean-menu drops the entries the new folder no longer owns, then `--sync`
 integrates and restores the new folder — before the panel re-reads
 settings and re-lists.
 
+The panel header's **Refresh** button does that same launch sequence on
+demand: it drives the service's startup sync (integrate every missing
+AppImage in the managed folder, verify every plugin-owned icon, rewrite
+the installed menu names to match the saved version setting) and then
+re-lists — the same bare `--list-installed` the bar widget runs once at
+startup — so the panel and the bar converge on the folder the settings
+point at. A launch that finds nothing new to integrate is still a clean
+run: the sync reports zero changes and leaves the installed list as it
+was, and the re-list simply confirms it.
+
 With `--json`, stdout is exactly one JSON document (logging goes to
 stderr); `--json` requires `--yes` for integrate/remove/update.
 `--get-update-source` reads a configured source back — the configured

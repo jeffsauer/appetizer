@@ -231,7 +231,10 @@ Item {
   // failed on any file announces the failure the same way and reports
   // every per-file error to the journal — the backend would otherwise
   // swallow them silently. Never blocks startup.
+  // A sync is one operation: a click on the panel's refresh button must
+  // never start a second one beside a running one.
   function runStartupSync() {
+    if (syncCtx) return
     var ctx = Backend.run(syncProc, syncTimer, backendCommand,
       ["--sync", "--json"], { timeoutMs: syncTimeoutMs },
       function(result) {

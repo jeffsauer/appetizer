@@ -30,6 +30,11 @@ Panel {
 
   property var shell: null
   property var manifest: null
+  // The plugin's background service (shell-injected, the same mechanism that
+  // wires shell/manifest into a panel): the refresh button drives the same
+  // startup sync the service runs on every start, so a refresh is the
+  // plugin's launch sequence on demand.
+  property var service: null
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
   readonly property string homeDir: Quickshell.env("HOME") || ""
   // Cache policy: show the cached list immediately and rescan only when the
@@ -520,6 +525,30 @@ Panel {
       // adopt the job documents for whatever is installed now.
       refreshJobStates()
     })
+  }
+
+  // "Refresh" on the toolbar is the plugin's launch sequence on demand: the
+  // service's startup sync (integrate every missing AppImage in the managed
+  // folder, verify every plugin-owned icon, rewrite the menu names to match
+  // the version setting) followed by the same bare re-list the bar widget
+  // does once at startup, so the panel and the bar's installed/update counts
+  // both sync from the store. The cheap bare listing stays the default for
+  // every other refresh path (post-launch settle, the running poll, the
+  // shell's IPC refresh) — those are not relaunch commands. A dev checkout
+  // without the service injected degrades to the bare listing.
+  function refreshPlugin() {
+    if (Model.state.busy.list || Model.state.mockMode) return
+    // Probe-confirmed missing python3: same rule as the bare listing.
+    if (root.pythonStateKnown && root.pythonMissing) return
+    if (backendCommand.length === 0) {
+      Model.setError(strings.backendMissing, Model.LISTING_SUBJECT)
+      syncFromModel()
+      return
+    }
+    if (service && typeof service.runStartupSync === "function") {
+      service.runStartupSync()
+    }
+    refresh()
   }
 
   // Launch through the backend's `--exec-with-scale` entry point —
@@ -1302,7 +1331,7 @@ Panel {
               if (root.pickerOpen) root.closePicker()
               else root.integrateRequested()
             }
-            onRefreshClicked: root.refresh()
+            onRefreshClicked: root.refreshPlugin()
             onCheckUpdatesClicked: root.checkUpdates()
             onUpdateAllClicked: root.requestUpdateAll()
             onPinToggled: root.pinned = !root.pinned
