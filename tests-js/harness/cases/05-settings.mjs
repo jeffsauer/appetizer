@@ -144,6 +144,7 @@ export function run() {
   // ---- F9: update-source manager metadata (settings UI contract) -----------------
   const expectedManagerKeys = {
     StaticFileUpdater: ["url"],
+    LatestStaticUpdater: ["homepage", "pattern"],
     GithubUpdater: ["repo", "repo_filename", "allow_prereleases"],
     GitlabUpdater: ["repo_url", "repo_filename"],
     CodebergUpdater: ["repo", "repo_filename", "allow_prereleases"],

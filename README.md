@@ -375,16 +375,25 @@ already chose one — a manual `--set-update-source` always wins.
 Every app's update source is resolved locally, before any network access:
 a custom source from `apps.ini` wins, otherwise the AppImage's embedded
 `.upd_info` ELF section is routed (`gh-releases-zsync|…` → GitHub,
-`zsync|<url>` → static file; anything else → no source). The five managers
+`zsync|<url>` → static file; anything else → no source). The six managers
 and the `key=value` config keys each accepts:
 
 | Manager | Source | Config keys |
 |---|---|---|
 | `StaticFileUpdater` | Static URL | `url` |
+| `LatestStaticUpdater` | A landing page's newest-build link | `homepage`, `pattern` |
 | `GithubUpdater` | GitHub releases | `repo`, `repo_filename`, `allow_prereleases` |
 | `GitlabUpdater` | GitLab releases | `repo_url`, `repo_filename` |
 | `CodebergUpdater` | Codeberg releases | `repo`, `repo_filename`, `allow_prereleases` |
 | `ForgejoUpdater` | Forgejo releases | `repo_url`, `repo_filename`, `allow_prereleases` |
+
+`LatestStaticUpdater` is for plain static hosts that publish only the
+current build (e.g. a homepage whose links name the newest AppImage): the
+`homepage` is fetched, every link whose FILENAME matches `pattern` is
+resolved relative to the page, and the match is HEAD-checked and compared
+to the installed file's size. Like every digest-free source, the check
+stays informative and installation refuses; no version is invented from
+the filename.
 
 The panel's source editors pre-fill from the stored config when opened
 (read back via `--get-update-source`). `repo_filename` is a glob matched

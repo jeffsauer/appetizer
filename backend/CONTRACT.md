@@ -999,8 +999,18 @@ Boolean config values come back normalized as `"true"`/`"false"` strings
 
 The available update managers and the config keys each accepts.
 
+`LatestStaticUpdater` is for a plain static host that publishes only the
+newest build of an app: `homepage` is fetched and walked for anchor links,
+each link whose FILENAME matches `pattern` (a glob matched against the
+link's basename, resolved relative to the homepage) is a candidate, and
+the match is HEAD-checked and size-compared with the installed file.
+When several candidates match, the local architecture is preferred (the
+same heuristic the release managers use); a single match is trusted.
+This source publishes no digest and no version, so like every digest-free
+source its check stays informative and installation refuses.
+
 ```json
-{"schema_version": 1, "managers": [{"name": "StaticFileUpdater", "label": "Static URL", "config_keys": ["url"]}, {"name": "GithubUpdater", "label": "Github", "config_keys": ["repo", "repo_filename", "allow_prereleases"]}, {"name": "GitlabUpdater", "label": "Gitlab", "config_keys": ["repo_url", "repo_filename"]}, {"name": "CodebergUpdater", "label": "Codeberg", "config_keys": ["repo", "repo_filename", "allow_prereleases"]}, {"name": "ForgejoUpdater", "label": "Forgejo", "config_keys": ["repo_url", "repo_filename", "allow_prereleases"]}]}
+{"schema_version": 1, "managers": [{"name": "StaticFileUpdater", "label": "Static URL", "config_keys": ["url"]}, {"name": "LatestStaticUpdater", "label": "Latest Static URL", "config_keys": ["homepage", "pattern"]}, {"name": "GithubUpdater", "label": "Github", "config_keys": ["repo", "repo_filename", "allow_prereleases"]}, {"name": "GitlabUpdater", "label": "Gitlab", "config_keys": ["repo_url", "repo_filename"]}, {"name": "CodebergUpdater", "label": "Codeberg", "config_keys": ["repo", "repo_filename", "allow_prereleases"]}, {"name": "ForgejoUpdater", "label": "Forgejo", "config_keys": ["repo_url", "repo_filename", "allow_prereleases"]}]}
 ```
 
 Update-source semantics (ported from GearLever): `repo_filename` is a glob
@@ -1501,7 +1511,7 @@ No arguments prints usage and exits **2**.
 | `current_version` | string or null | `X-AppImage-Version` from the desktop entry — **the only version source**: an image that ships none reports `null`. GearLever's md5-prefix fallback is gone, so a hash is never presented as a version (v0.9.3; it used to reach the desktop `Name` as `Terax (77efdf)`) |
 | `available_version` | string or null | Release tag of the available update (`null` unless filled by a check; static-file sources have no version) |
 | `download_size` | int or null | Byte size of the available update (`null` unless filled by a check) |
-| `manager` | string or null | Update manager name (`StaticFileUpdater`, `GithubUpdater`, `GitlabUpdater`, `CodebergUpdater`, `ForgejoUpdater`) or `null` when no source exists |
+| `manager` | string or null | Update manager name (`StaticFileUpdater`, `LatestStaticUpdater`, `GithubUpdater`, `GitlabUpdater`, `CodebergUpdater`, `ForgejoUpdater`) or `null` when no source exists |
 | `verification` | string | How this app's source would prove an artifact: `sha256` (a published digest), `zsync-sha1` (the zsync control file's `SHA-1:` line), `size` (a byte count only) or `none` (no source, or a source that publishes nothing). Only the two digest methods are accepted by a fetch, so `size`/`none` describe an update that can be **reported** but not installed. A zsync control file the last check read without a `SHA-1:` line reports `size`: that source cannot install, so the report must not promise a digest |
 | `installable` | boolean or null | `true` when a fetch under the strict verification policy would be attempted, `false` when the source must refuse it, `null` when nothing has decided yet (no check has run, or the app has no source). Derived from `verification` plus the check's verdict, so the two keys can never disagree. Reporting only: the verification policy is not relaxed, and a source that cannot prove its artifact still refuses the install |
 | `pending_update` | boolean | True when the plugin's durable check record holds an entry for this app — the last successful check found a newer release. Read from that record (never recomputed by a listing), so it survives the 10 s listing poll and a shell restart; `false` when there is no entry (no check has run, or the last check found the app up to date) |

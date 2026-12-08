@@ -805,9 +805,9 @@ class CheckerTests(UpdaterTestCase):
     def test_manager_metadata_shape(self):
         meta = UpdateManagerChecker.manager_metadata()
         self.assertEqual([m['name'] for m in meta],
-                         ['StaticFileUpdater', 'GithubUpdater',
-                          'GitlabUpdater', 'CodebergUpdater',
-                          'ForgejoUpdater'])
+                         ['StaticFileUpdater', 'LatestStaticUpdater',
+                          'GithubUpdater', 'GitlabUpdater',
+                          'CodebergUpdater', 'ForgejoUpdater'])
         for m in meta:
             self.assertTrue(m['label'])
             for key in m['config_keys']:

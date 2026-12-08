@@ -27,7 +27,8 @@ import os
 import platform
 import posixpath
 import re
-from urllib.parse import quote, urlsplit, urlunsplit
+from html.parser import HTMLParser
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from . import elf, net
 from .ini_config import Config
@@ -524,6 +525,150 @@ class StaticFileUpdater(UpdateManager):
         return dest
 
 
+class _HrefParser(HTMLParser):
+    """Collects the href attributes of anchor tags. The parser is
+    forgiving, but a parse failure yields no links rather than a
+    traceback: the source being unreadable is a normal tri-state None."""
+
+    def __init__(self):
+        super().__init__()
+        self.hrefs = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != 'a':
+            return
+        for key, value in attrs or ():
+            if key == 'href' and value:
+                self.hrefs.append(value)
+
+
+class LatestStaticUpdater(UpdateManager):
+    """A static source whose download URL is discovered from a landing
+    page, for sites that publish only the newest build.
+
+    The homepage is fetched and walked for anchor tags; each link whose
+    FILENAME matches the configured glob is a candidate, and the one that
+    survives the arch preference (the same heuristic the release managers
+    use) is HEAD-checked and size-compared with the installed file. Only
+    the latest build is assumed to exist, so a size mismatch means newer.
+    No version is invented and no digest is claimed: like every other
+    digest-free source, installation is refused under the strict update
+    path and the check stays informative."""
+
+    label = 'Latest Static URL'
+    name = 'LatestStaticUpdater'
+    verification = 'size'
+
+    def config_template(self) -> dict:
+        return {'homepage': '', 'pattern': ''}
+
+    def validate_config(self, config: dict):
+        # https-only (marketplace review). The test seam
+        # (net._ALLOW_LOCAL_FOR_TESTS) also accepts http so the loopback
+        # fixture servers can be configured end-to-end.
+        schemes = ('https://', 'http://') if net._ALLOW_LOCAL_FOR_TESTS \
+            else ('https://',)
+        homepage = str(config.get('homepage', ''))
+        if not homepage.startswith(schemes) \
+                or not urlsplit(homepage).hostname:
+            raise UpdateError('Enter a valid HTTPS homepage URL')
+        if not str(config.get('pattern', '')).strip():
+            raise UpdateError(
+                'Enter a filename pattern matching the AppImage '
+                '(e.g. TaskManagerOG-*-x86_64.AppImage)')
+
+    def _links(self):
+        """The homepage's raw hrefs, in document order (None on failure)."""
+        homepage = str(self.get_config().get('homepage', '')).strip()
+        if not homepage:
+            return None
+        try:
+            html_text = net.fetch_text(homepage)
+        except net.NetworkError as e:
+            logging.debug('latest static source: could not fetch %s: %s',
+                          homepage, e)
+            return None
+        parser = _HrefParser()
+        try:
+            parser.feed(html_text)
+            parser.close()
+        except Exception as e:
+            logging.debug('latest static source: could not parse %s: %s',
+                          homepage, e)
+            return None
+        return parser.hrefs
+
+    def _resolve_links(self, hrefs):
+        """Absolute URLs whose filename matches the pattern, deduped, in
+        document order. Never raises — a hostile or malformed page is a
+        normal tri-state, not a crash."""
+        homepage = str(self.get_config().get('homepage', '')).strip()
+        pattern = str(self.get_config().get('pattern', '')).strip()
+        resolved = []
+        for href in hrefs or ():
+            try:
+                url = urljoin(homepage, href)
+                parts = urlsplit(url)
+                scheme = parts.scheme
+                if scheme != 'https' and not (
+                        net._ALLOW_LOCAL_FOR_TESTS and scheme == 'http'):
+                    continue
+                name = posixpath.basename(parts.path)
+                if not name:
+                    continue
+                if fnmatch.fnmatch(name, pattern):
+                    resolved.append(url)
+            except Exception:
+                continue
+        return list(dict.fromkeys(resolved))
+
+    def _discover_url(self):
+        """The resolved download URL for the current build, or None when
+        the source could not be consulted (unreachable, unparseable, or
+        no link matches). Never raises."""
+        hrefs = self._links()
+        if not hrefs:
+            return None
+        resolved = self._resolve_links(hrefs)
+        if not resolved:
+            return None
+        if len(resolved) == 1:
+            return resolved[0]
+        if self.system_arch == 'x86_64':
+            for url in resolved:
+                name = posixpath.basename(urlsplit(url).path)
+                if self.is_x86.search(name) or not self.is_arm.search(name):
+                    logging.info('possible target: %s', name)
+                    return url
+        return None
+
+    def is_update_available(self):
+        if not self.el or not os.path.exists(self.el.file_path):
+            return False
+
+        url = self._discover_url()
+        if not url:
+            # the source could not be consulted: state is unknown, never
+            # a definite "up to date" (a check must not hide a release)
+            return None
+
+        headers = net.head_headers(url)
+        remote_size = _header_content_length(headers)
+        if remote_size <= 0:
+            return None
+
+        self.download_size = remote_size
+        return remote_size != self._local_size()
+
+    def download(self, dest_dir: str, progress_cb=None) -> str:
+        # The homepage is a plain static host with no digest metadata, so
+        # there is nothing to verify an artifact against. Like every other
+        # digest-free source this refuses.
+        raise UpdateError(
+            f'{self.label} sources expose no digest; refusing to install '
+            'an unverified artifact')
+
+
 class GithubUpdater(UpdateManager):
     label = 'Github'
     name = 'GithubUpdater'
@@ -952,8 +1097,8 @@ class ForgejoUpdater(_GiteaApiUpdater):
 class UpdateManagerChecker():
     @staticmethod
     def get_models() -> list:
-        return [StaticFileUpdater, GithubUpdater, GitlabUpdater,
-                CodebergUpdater, ForgejoUpdater]
+        return [StaticFileUpdater, LatestStaticUpdater, GithubUpdater,
+                GitlabUpdater, CodebergUpdater, ForgejoUpdater]
 
     @staticmethod
     def get_model_by_name(manager_name: str):

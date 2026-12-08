@@ -94,10 +94,16 @@ class SettingsCliTests(FakeXDGTestCase):
             self.run_cli('--list-update-managers', '--json').stdout)
         self.assertEqual(payload['schema_version'], 1)
         names = [m['name'] for m in payload['managers']]
-        self.assertEqual(names, ['StaticFileUpdater', 'GithubUpdater',
-                                 'GitlabUpdater', 'CodebergUpdater',
-                                 'ForgejoUpdater'])
-        github = payload['managers'][1]
+        self.assertEqual(names, ['StaticFileUpdater', 'LatestStaticUpdater',
+                                 'GithubUpdater', 'GitlabUpdater',
+                                 'CodebergUpdater', 'ForgejoUpdater'])
+        latest_static = next(m for m in payload['managers']
+                             if m['name'] == 'LatestStaticUpdater')
+        self.assertEqual(latest_static['label'], 'Latest Static URL')
+        self.assertEqual(latest_static['config_keys'],
+                         ['homepage', 'pattern'])
+        github = next(m for m in payload['managers']
+                      if m['name'] == 'GithubUpdater')
         self.assertEqual(github['label'], 'Github')
         self.assertEqual(github['config_keys'],
                          ['repo', 'repo_filename', 'allow_prereleases'])
@@ -138,6 +144,40 @@ class SetUpdateSourceCliTests(FakeXDGTestCase):
         self.assertEqual(json.loads(result.stdout)['result'], 'unset')
         payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
         self.assertIsNone(payload['installed'][0]['manager'])
+
+    def test_latest_static_roundtrip(self):
+        result = self.run_cli('--set-update-source', 'fakeapp',
+                              '--manager', 'LatestStaticUpdater',
+                              'homepage=https://tmog.org',
+                              'pattern=TaskManagerOG-*-x86_64.AppImage',
+                              '--json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload['result'], 'set')
+        self.assertEqual(payload['manager'], 'LatestStaticUpdater')
+        self.assertEqual(payload['config'],
+                         {'homepage': 'https://tmog.org',
+                          'pattern': 'TaskManagerOG-*-x86_64.AppImage'})
+        self.assertEqual(payload['app']['manager'], 'LatestStaticUpdater')
+
+        # the listing picks the source up, and the check is size-only
+        payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
+        self.assertEqual(payload['installed'][0]['manager'],
+                         'LatestStaticUpdater')
+        self.assertEqual(payload['installed'][0]['verification'], 'size')
+
+        result = self.run_cli('--set-update-source', 'fakeapp', '--unset',
+                              '--json')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['result'], 'unset')
+        payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
+        self.assertIsNone(payload['installed'][0]['manager'])
+
+    def test_latest_static_rejects_a_missing_pattern(self):
+        result = self.run_cli('--set-update-source', 'fakeapp',
+                              '--manager', 'LatestStaticUpdater',
+                              'homepage=https://tmog.org', '--json')
+        self.assertEqual(result.returncode, 2)
 
     def test_embedded_source_flag_on_list(self):
         # a hand-built .upd_info section routes to the embedded manager
