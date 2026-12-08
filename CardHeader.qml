@@ -62,14 +62,8 @@ Item {
       spacing: Style.spacing.xxs
       anchors.verticalCenter: parent.verticalCenter
 
-      Text {
-        text: cardHeader.strings.panelTitle
-        color: cardHeader.foreground
-        font.family: cardHeader.fontFamily
-        font.pixelSize: Style.font.heading
-        font.bold: true
-      }
-
+      // The panel title lives in the logo band above (AppetizerLogo), so
+      // this column carries only the subtitle count line.
       Text {
         text: cardHeader.subtitleText
         color: cardHeader.dim

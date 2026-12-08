@@ -1310,6 +1310,26 @@ Panel {
           width: parent.width
           spacing: Style.spacing.md
 
+          // ---- Logo: brand at the top, above the toolbar --------------------
+          Item {
+            id: logoBand
+            width: parent.width
+            height: Math.round(width * 200 / 720)
+            implicitHeight: height
+
+            AppetizerLogo {
+              anchors.fill: parent
+              // Theme-adaptive by design: tile from the theme's yellow
+              // (warning), binary/circuit from the accent, wordmark from
+              // the popup text in the theme's font. Never the Qt palette
+              // fallbacks.
+              tileColor: Color.warning
+              binaryColor: Color.accent
+              titleColor: Color.popups.text
+              fontFamily: root.fontFamily
+            }
+          }
+
           // ---- Header: title, counts, actions --------------------------
           CardHeader {
             id: cardHeader

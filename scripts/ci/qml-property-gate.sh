@@ -142,6 +142,7 @@ LOCAL_TYPES = {
     'PreviewCard': ('PreviewCard.qml', BORDER_MEMBERS),
     'IntegratePicker': ('IntegratePicker.qml', BORDER_MEMBERS),
     'CardHeader': ('CardHeader.qml', ITEM_MEMBERS),
+    'AppetizerLogo': ('AppetizerLogo.qml', ITEM_MEMBERS),
     'AppRow': ('AppRow.qml', COLUMN_MEMBERS),
     'PanelJobs': ('PanelJobs.qml', ITEM_MEMBERS),
     'PanelIntegrate': ('PanelIntegrate.qml', ITEM_MEMBERS),

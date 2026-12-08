@@ -18,7 +18,9 @@ this plugin is licensed under **GPL-3.0** as well — see [LICENSE](LICENSE).
 UI icons are from [tabler-icons](https://github.com/tabler/tabler-icons)
 (MIT, Paweł Kuna) — see [icons/LICENSE-TABLER.md](icons/LICENSE-TABLER.md).
 
-The panel header is a row of icon-only buttons with tooltips —
+The panel opens with the Appetizer logo band (the bitten-tile mark and
+wordmark in the theme's colors and font), then the header row of
+icon-only buttons with tooltips —
 Integrate, Refresh, Check updates, Pin, Clean up, Settings. Pin toggles the panel
 between the full-screen overlay and a compact floating window
 (session-only, never persisted). When updates are pending, the bar
