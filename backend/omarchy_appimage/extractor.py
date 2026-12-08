@@ -578,10 +578,53 @@ def read_icon_in_place(appimage_path: str) -> Optional[bytes]:
     return icon_data
 
 
+def _load_dwarfs_metadata(appimage_path: str) -> ExtractedAppImage:
+    """Synthesize a minimal .desktop entry for a DwarFS AppImage.
+
+    DwarFS AppImages carry a DWARFS payload (u-runtime) instead of SquashFS
+    at the section-header-table offset, which the squashfs-only readers in
+    this module cannot parse. Nothing inside the image is executed, read or
+    extracted: the synthesized entry is built from the file name alone, and
+    the image it points at is left byte-for-byte untouched. No version is
+    invented - a DwarFS image carries no readable X-AppImage-Version, so the
+    synthesized entry carries none either, and no icon is claimed since the
+    image cannot be read at all."""
+    tmp_folder = new_temp_dir('gearlever_appimage_')
+
+    result = ExtractedAppImage()
+    result.extraction_folder = tmp_folder
+    result.appimage_file = appimage_path
+    result.md5 = get_file_hash(appimage_path, 'md5')
+
+    name = re.sub(r'\.appimage$', '',
+                  os.path.basename(appimage_path), 1, re.IGNORECASE)
+
+    desktop_file = os.path.join(tmp_folder, 'app.desktop')
+    entry = DesktopEntry()
+    entry.Name.default_text = name
+    entry.set('Type', 'Application')
+    entry.Exec = appimage_path
+    with os.fdopen(os.open(desktop_file,
+                           os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                           0o666), 'w', encoding='utf-8') as f:
+        f.write(entry.get_text())
+    result.desktop_entry = entry
+    result.desktop_file = desktop_file
+
+    return result
+
+
 def load_appimage_metadata(appimage_path: str) -> ExtractedAppImage:
     """Extract .desktop + icon from an AppImage into a fresh temp folder.
 
-    The temp folder is keyed by the file's md5 like upstream."""
+    The temp folder is keyed by the file's md5 like upstream.
+
+    DwarFS AppImages carry a DWARFS payload instead of SquashFS: no
+    metadata can be extracted, so a minimal synthesized entry is returned
+    instead (the image is never executed or extracted)."""
+    if elf.has_dwarfs_payload(appimage_path):
+        return _load_dwarfs_metadata(appimage_path)
+
     tmp_folder = new_temp_dir('gearlever_appimage_')
 
     result = ExtractedAppImage()
