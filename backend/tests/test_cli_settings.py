@@ -25,6 +25,10 @@ class SettingsCliTests(FakeXDGTestCase):
             'update_check_interval_minutes',
             'update_check_delay_minutes'})
 
+    def test_settings_default_update_check_off(self):
+        payload = json.loads(self.run_cli('--settings', '--json').stdout)
+        self.assertIs(payload['settings']['update_check_enabled'], False)
+
     def test_settings_plain_text(self):
         result = self.run_cli('--settings')
         self.assertEqual(result.returncode, 0)

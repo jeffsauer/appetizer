@@ -202,7 +202,7 @@ Panel {
   // compact floating window sized to the card (never persisted).
   property bool pinned: false
   property bool settingsBusy: false
-  property bool editEnabled: true
+  property bool editEnabled: false
   property int editInterval: 1500
   property int editDelay: 5
   property string editFolder: ""

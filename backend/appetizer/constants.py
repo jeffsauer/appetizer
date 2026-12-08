@@ -19,9 +19,10 @@ DEFAULT_APPIMAGES_FOLDER = '~/Applications'
 # embedded X-AppImage-Version has no business in the menu's Name.
 DEFAULT_INCLUDE_VERSION_IN_MENU = False
 
-# Background update checks: enabled, first check 5 minutes after the
-# service starts, then every 25 hours.
-DEFAULT_UPDATE_CHECK_ENABLED = True
+# Background update checks: disabled by default — the service stays
+# quiet until the user turns them on. When enabled, the first check runs
+# 5 minutes after the service starts, then every 25 hours.
+DEFAULT_UPDATE_CHECK_ENABLED = False
 DEFAULT_UPDATE_CHECK_INTERVAL = 1500
 DEFAULT_UPDATE_CHECK_DELAY = 5
 

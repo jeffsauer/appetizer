@@ -1247,7 +1247,7 @@ Current settings (defaults merged with `settings.json`).
 Real example output:
 
 ```json
-{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "include_version_in_menu": false, "update_check_enabled": true, "update_check_interval_minutes": 1500, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "settings": {"appimages_default_folder": "~/Applications", "include_version_in_menu": false, "update_check_enabled": false, "update_check_interval_minutes": 1500, "update_check_delay_minutes": 5}}
 ```
 
 Plain text: one `key: value` line per setting.
@@ -1265,7 +1265,7 @@ Validation: booleans accept `1/true/yes/on` and `0/false/no/off`
 Real example output:
 
 ```json
-{"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/Applications", "include_version_in_menu": false, "update_check_enabled": true, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
+{"schema_version": 1, "result": "set", "settings": {"appimages_default_folder": "~/Applications", "include_version_in_menu": false, "update_check_enabled": false, "update_check_interval_minutes": 120, "update_check_delay_minutes": 5}}
 ```
 
 ### `--remove-duplicate <target> --yes --json` (success)
@@ -1726,7 +1726,7 @@ it can be overridden with `appimages_default_folder` in `settings.json`
 |---|---|---|
 | `appimages_default_folder` | `"~/Applications"` | Managed folder |
 | `include_version_in_menu` | `false` | Show the app version in the desktop menu entry's `Name` (`--refresh-menu-names` rewrites installed entries when this changes) |
-| `update_check_enabled` | `true` | Master switch for the background update check (the service should not call `--fetch-updates` when false) |
+| `update_check_enabled` | `false` | Master switch for the background update check (the service should not call `--fetch-updates` when false) |
 | `update_check_interval_minutes` | `1500` | How often the service checks (minimum 15) |
 | `update_check_delay_minutes` | `5` | Delay before the first check after startup |
 

@@ -9,7 +9,7 @@ export function run() {
     && settings.settings.intervalMinutes === 1500 && settings.settings.delayMinutes === 5
     && settings.settings.includeVersion === false)
 
-  // Tolerant defaults: missing/null keys fall back (1500/5/on) instead of 0.
+  // Tolerant defaults: missing/null keys fall back (1500/5/off) instead of 0.
   const tolerantSettings = Model.parseSettingsJson(
     '{"schema_version":1,"settings":{"update_check_enabled":false,"update_check_interval_minutes":null}}')
   check("settings tolerant defaults", tolerantSettings.ok === true
@@ -33,6 +33,15 @@ export function run() {
   check("settings file-key defaults", oldBackend.ok === true
     && oldBackend.settings.defaultFolder === "~/Applications"
     && oldBackend.settings.includeVersion === false)
+
+  // The update-check master switch is opt-in: an absent or non-literal key
+  // reads as off — an older backend can never silently arm the sweep.
+  check("settings update-check flag is strict", Model.parseSettingsJson(
+    '{"settings":{}}').settings.enabled === false
+    && Model.parseSettingsJson(
+    '{"settings":{"update_check_enabled":"yes"}}').settings.enabled === false
+    && Model.parseSettingsJson(
+    '{"settings":{"update_check_enabled":true}}').settings.enabled === true)
 
   // The version flag is opt-in: any truthy-ish value but a literal true is
   // stored as off — an absent or garbage key cannot turn the suffix on.

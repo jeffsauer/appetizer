@@ -19,7 +19,7 @@ BorderSurface {
   // signals below; it never mutates the store.
   property bool settingsOpen: false
   property bool settingsBusy: false
-  property bool editEnabled: true
+  property bool editEnabled: false
   property int editInterval: 15
   property int editDelay: 0
   property string editFolder: ""

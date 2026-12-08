@@ -16,8 +16,9 @@ from .utils import atomic_write
 _DEFAULTS = {
     'appimages_default_folder': constants.DEFAULT_APPIMAGES_FOLDER,
     'include_version_in_menu': constants.DEFAULT_INCLUDE_VERSION_IN_MENU,
-    # Background update checks: first check shortly after login, then
-    # every 25 hours by default.
+    # Background update checks: off by default — the service stays quiet
+    # until the user turns them on. When on, first check shortly after
+    # login, then every 25 hours.
     'update_check_enabled': constants.DEFAULT_UPDATE_CHECK_ENABLED,
     'update_check_interval_minutes': constants.DEFAULT_UPDATE_CHECK_INTERVAL,
     'update_check_delay_minutes': constants.DEFAULT_UPDATE_CHECK_DELAY,
