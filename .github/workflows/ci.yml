@@ -136,9 +136,14 @@ jobs:
           # (manifest, root QML, README/LICENSE, lib/, icons/, backend).
           paths = ['manifest.json', 'README.md', 'LICENSE', 'backend/main.py']
           paths += [n for n in os.listdir('.') if n.endswith('.qml') and os.path.isfile(n)]
-          for d in ('lib', 'icons', 'backend/appetizer'):
+          for d in ('lib', 'icons', 'backend/appetizer', 'logo'):
               for root, dirs, files in os.walk(d):
                   dirs[:] = [x for x in dirs if x != '__pycache__']
+                  # The logo folder holds the runtime SVG and the
+                  # repo-local design source; only the SVG ships.
+                  if d == 'logo':
+                      files = [f for f in files
+                               if os.path.basename(f).endswith('.svg')]
                   paths += [os.path.join(root, f) for f in files]
 
           total = 0

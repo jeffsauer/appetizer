@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="65 110 425 425">
+  <defs>
+    <style>
+      .cls-1{fill:#f5a63b;stroke:#000000;stroke-width:7;stroke-miterlimit:10}
+      .cls-2{fill:none;stroke:#006097;stroke-width:14;stroke-miterlimit:10}
+      .cls-3{fill:none;stroke:#006097;stroke-width:14;stroke-linecap:round;stroke-miterlimit:10}
+      .cls-4{font-family:&apos;JetBrainsMono Nerd Font&apos;, monospace;font-size:48px;font-weight:bold;fill:#ce344b;stroke:#ce344b;stroke-miterlimit:10}
+    </style>
+  </defs>
+  <title>Artboard 1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M75.021 190.951 C75.021 152.04 106.564 120.497 145.475 120.497 L397.535 120.497 C393.859 126.584 392.771 132.343 394.999 136.891 C395.303 137.511 397.123 139.4 397.535 139.95 C395.07 145.037 393.101 148.488 394.999 152.362 C396.276 154.967 398.534 156.956 401.558 158.336 C401.696 163.396 401.268 168.329 404.6 171.219 C406.75 173.083 411.937 174.94 415.18 174.955 C415.02 180.745 417.395 184.627 421.332 186.568 C427.992 189.852 431.061 191.101 437.817 185.428 C439.168 187.574 443.934 193.653 447.83 193.653 C452.041 193.653 452.988 192.546 459.255 188.355 C462.939 189.629 465.934 191.588 465.934 191.588 C470.077 193.035 472.552 188.689 475.007 188.355 C475.039 189.216 475.054 190.082 475.054 190.951 L475.054 451.978 C475.054 490.889 443.511 522.432 404.6 522.432 L145.475 522.432 C106.564 522.432 75.021 490.889 75.021 451.978 Z" class="cls-1"/>
+    <g>
+      <circle cx="285.047" cy="459.618" r="25.944" class="cls-2"/>
+      <circle cx="136.267" cy="183.31" r="25.944" class="cls-2"/>
+      <circle cx="389.864" cy="459.618" r="25.944" class="cls-2"/>
+      <circle cx="136.267" cy="459.618" r="25.944" class="cls-2"/>
+      <circle cx="271.029" cy="183.31" r="25.944" class="cls-2"/>
+      <circle cx="413.808" cy="278.218" r="25.944" class="cls-2"/>
+      <line x1="417.808" y1="304.162" x2="417.808" y2="353.514" class="cls-3"/>
+      <line x1="418.808" y1="378.296" x2="418.808" y2="411.06" class="cls-3"/>
+      <line x1="417.808" y1="252.274" x2="417.808" y2="221.603" class="cls-3"/>
+      <line x1="350.938" y1="183.31" x2="378.074" y2="183.31" class="cls-3"/>
+      <line x1="301.991" y1="183.31" x2="321.317" y2="183.31" class="cls-3"/>
+      <line x1="162.211" y1="183.31" x2="245.085" y2="183.31" class="cls-3"/>
+      <line x1="312.577" y1="459.618" x2="362.151" y2="459.618" class="cls-3"/>
+      <line x1="162.211" y1="459.618" x2="256.014" y2="459.618" class="cls-3"/>
+      <line x1="121.16" y1="206.112" x2="121.16" y2="340.324" class="cls-3"/>
+      <line x1="121.16" y1="369.42" x2="121.16" y2="414.554" class="cls-3"/>
+    </g>
+    <g>
+      <text transform="matrix(1 0 0 1 143.903 262.563)" x="0" y="0" xml:space="preserve" class="cls-4"><tspan x="0" y="0">10100110</tspan></text>
+      <text transform="matrix(1 0 0 1 143.903 414.9)" x="0" y="0" xml:space="preserve" class="cls-4"><tspan x="0" y="0">01011010</tspan></text>
+      <text transform="matrix(1 0 0 1 143.903 365.766)" x="0" y="0" xml:space="preserve" class="cls-4"><tspan x="0" y="0">11010010</tspan></text>
+      <text transform="matrix(1 0 0 1 143.903 314.894)" x="0" y="0" xml:space="preserve" class="cls-4"><tspan x="0" y="0">01101001</tspan></text>
+    </g>
+  </g>
+</svg>

@@ -1319,12 +1319,10 @@ Panel {
 
             AppetizerLogo {
               anchors.fill: parent
-              // Theme-adaptive by design: tile from the theme's yellow
-              // (warning), binary/circuit from the accent, wordmark from
-              // the popup text in the theme's font. Never the Qt palette
-              // fallbacks.
-              tileColor: Color.warning
-              binaryColor: Color.accent
+              // The mark is a static brand file (fixed colors) — it does
+              // not re-theme. The wordmark and tagline are the
+              // theme-adaptive parts: the wordmark in the theme's popup
+              // text color and font, never the Qt palette fallbacks.
               titleColor: Color.popups.text
               fontFamily: root.fontFamily
             }

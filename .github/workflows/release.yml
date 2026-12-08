@@ -81,12 +81,15 @@ jobs:
           mkdir -p "staging/$plugin_id" dist
 
           # The runtime copy set: manifest, root QML, lib/, icons/,
-          # backend/main.py, backend/appetizer/ (source only),
+          # logo/ (runtime SVG only — the vectorcraft design source is
+          # repo-local), backend/main.py, backend/appetizer/ (source only),
           # README, LICENSE. No tests, PRD, docs, or preview.png.
           cp -a -- manifest.json README.md LICENSE ./*.qml "staging/$plugin_id/"
           mkdir -p "staging/$plugin_id/lib" \
                    "staging/$plugin_id/icons" \
+                   "staging/$plugin_id/logo" \
                    "staging/$plugin_id/backend/appetizer"
+          cp -a -- logo/AppetizerLogo.svg "staging/$plugin_id/logo/"
           cp -a -- lib/. "staging/$plugin_id/lib/"
           cp -a -- icons/. "staging/$plugin_id/icons/"
           cp -a -- backend/main.py "staging/$plugin_id/backend/"
