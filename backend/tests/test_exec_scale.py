@@ -28,9 +28,9 @@ import sys
 import unittest
 from unittest import mock
 
-from omarchy_appimage import exec_scale
-from omarchy_appimage.commands.envelope import UsageError
-from omarchy_appimage.commands.exec_scale import cmd_exec_with_scale
+from appetizer import exec_scale
+from appetizer.commands.envelope import UsageError
+from appetizer.commands.exec_scale import cmd_exec_with_scale
 
 
 def _monitor(name='DP-1', focused=False, scale=1):
@@ -200,7 +200,7 @@ class ExecHandoverTests(unittest.TestCase):
         wrapper = (
             "import os, sys; "
             f"sys.path.insert(0, {_BACKEND_ROOT!r}); "
-            "from omarchy_appimage import exec_scale; "
+            "from appetizer import exec_scale; "
             f"exec_scale.exec_with_scale(sys.executable, "
             f"['-c', {_APP_CODE!r}, 'flag-like', '%f'], "
             f"environment={environment!r}, "
@@ -245,7 +245,7 @@ class ExecHandoverTests(unittest.TestCase):
         wrapper = (
             "import os, sys; "
             f"sys.path.insert(0, {_BACKEND_ROOT!r}); "
-            "from omarchy_appimage import exec_scale; "
+            "from appetizer import exec_scale; "
             f"exec_scale.exec_with_scale(sys.executable, "
             f"['-c', {_APP_CODE!r}], "
             "environment={'PATH': '/bin'}, query=lambda: None, "

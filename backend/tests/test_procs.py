@@ -19,7 +19,7 @@ import time
 import unittest
 from unittest import mock
 
-from omarchy_appimage import procs, utils
+from appetizer import procs, utils
 
 APP = '/home/user/AppImages/foo.appimage'
 MOUNT = '/tmp/.mount_fooXq8zW'

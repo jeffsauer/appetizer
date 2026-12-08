@@ -5,7 +5,7 @@
 #
 # HTTP traffic is served by an in-process ThreadingHTTPServer bound to
 # 127.0.0.1:0; GitHub API payloads are faked by monkeypatching
-# omarchy_appimage.net.fetch_json / fetch_text, so the suite never leaves
+# appetizer.net.fetch_json / fetch_text, so the suite never leaves
 # the machine.
 
 import contextlib
@@ -17,10 +17,10 @@ from unittest import mock
 from helpers import (FakeXDGTestCase, FixtureHTTPServer,
                      make_elf_with_sections)
 
-from omarchy_appimage import net, updaters
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.provider import AppImageListElement, InstalledStatus
-from omarchy_appimage.updaters import (CodebergUpdater, ForgejoUpdater,
+from appetizer import net, updaters
+from appetizer.ini_config import Config
+from appetizer.provider import AppImageListElement, InstalledStatus
+from appetizer.updaters import (CodebergUpdater, ForgejoUpdater,
                                        GithubUpdater, GitlabUpdater,
                                        StaticFileUpdater, UpdateError,
                                        UpdateManagerChecker)

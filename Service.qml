@@ -26,7 +26,7 @@ Item {
 
   readonly property string homeDir: Quickshell.env("HOME") || ""
   readonly property string moduleName: manifest && manifest.id
-    ? String(manifest.id) : "io.github.jeffsauer.appimage-bar-widget"
+    ? String(manifest.id) : "io.github.jeffsauer.appetizer"
 
   // argv for the backend CLI: the service loads before any panel, so it
   // falls back to the canonical install location like BarWidget.qml does.
@@ -124,7 +124,7 @@ Item {
             return
           }
         }
-        console.warn("appimage service: settings load failed, using defaults",
+        console.warn("appetizer service: settings load failed, using defaults",
           result.error, Backend.elide(result.stderr || result.stdout))
         settingsLoaded = true
         reschedule(true)
@@ -163,7 +163,7 @@ Item {
             selfHealBadge(parsed.updates)
           }
         } else {
-          console.warn("appimage service: fetch-updates failed:",
+          console.warn("appetizer service: fetch-updates failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
         }
         scheduleNext()
@@ -193,9 +193,9 @@ Item {
             if (typeof onComplete === "function") onComplete()
             return
           }
-          console.warn("appimage service: list unparsable:", parsed.error)
+          console.warn("appetizer service: list unparsable:", parsed.error)
         } else {
-          console.warn("appimage service: list failed:",
+          console.warn("appetizer service: list failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
         }
       })
@@ -247,7 +247,7 @@ Item {
             var total = parsed.summary.total
             if (failedCount > 0) {
               for (var i = 0; i < parsed.failed.length; i++) {
-                console.warn("appimage service: sync failure:",
+                console.warn("appetizer service: sync failure:",
                   parsed.failed[i].filePath, "—", parsed.failed[i].error)
               }
             }
@@ -262,7 +262,7 @@ Item {
             for (var j = 0; j < parsed.icons.length; j++) {
               var iverdict = parsed.icons[j]
               if (iverdict.verdict === "error" && iverdict.error !== "") {
-                console.warn("appimage service: icon verification:",
+                console.warn("appetizer service: icon verification:",
                   iverdict.name || iverdict.stem, "—", iverdict.error)
               }
             }
@@ -285,15 +285,15 @@ Item {
                 body += " — " + failedCount + " failed (see shell journal)"
               if (changesNote !== "")
                 body += " (" + changesNote + ")"
-              notifyDesktop("AppImage Bar Widget", body)
+              notifyDesktop("Appetizer", body)
             } else if (failedCount > 0) {
               var body = failedCount + " of " + total + " app(s) in " + parsed.folder
                 + " could not be integrated (see shell journal)"
               if (changesNote !== "")
                 body += " — " + changesNote
-              notifyDesktop("AppImage Bar Widget", body)
+              notifyDesktop("Appetizer", body)
             } else if (changesNote !== "") {
-              notifyDesktop("AppImage Bar Widget",
+              notifyDesktop("Appetizer",
                 changesNote.charAt(0).toUpperCase() + changesNote.slice(1))
             }
             // Additive: the sync's duplicate menu-entry scan.
@@ -307,7 +307,7 @@ Item {
             }
           }
         } else {
-          console.warn("appimage service: startup sync failed:",
+          console.warn("appetizer service: startup sync failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
         }
       })
@@ -322,13 +322,13 @@ Item {
   function journalDuplicates(duplicates) {
     for (var i = 0; i < duplicates.duplicates.length; i++) {
       var group = duplicates.duplicates[i]
-      console.warn("appimage service: duplicate menu entry —",
+      console.warn("appetizer service: duplicate menu entry —",
         (group.name !== "" ? group.name : group.entries[0].path),
         "(" + group.reason + ", " + group.entries.length + " entries)")
     }
     for (var j = 0; j < duplicates.outsideManagedFolder.length; j++) {
       var entry = duplicates.outsideManagedFolder[j]
-      console.warn("appimage service: AppImage outside the managed folder —",
+      console.warn("appetizer service: AppImage outside the managed folder —",
         (entry.name !== "" ? entry.name : entry.path),
         "(" + entry.path + ")")
     }
@@ -337,7 +337,7 @@ Item {
   // ---- background job adoption ---------------------------------------------
   //
   // Reads the background update-job documents (backend/CONTRACT.md, writer
-  // backend/omarchy_appimage/jobs.py, parser lib/JobDocs.js) and surfaces
+  // backend/appetizer/jobs.py, parser lib/JobDocs.js) and surfaces
   // their finished outcomes once per job cycle per shell session. Called only
   // from the startup settings read and the end of a completed sweep, never
   // from its own timer.
@@ -355,7 +355,7 @@ Item {
         adoptJobDocument(String((items[i] && items[i].id) || ""))
       } catch (e) {
         // The helpers below never throw; this is insurance only.
-        console.warn("appimage service: job adoption skipped:", e)
+        console.warn("appetizer service: job adoption skipped:", e)
       }
     }
   }
@@ -466,11 +466,11 @@ Item {
       return
     }
     var ctx = Backend.run(notifyProc, notifyTimer,
-      ["notify-send", "-a", "AppImage Bar Widget", "--expire-time=5000"],
+      ["notify-send", "-a", "Appetizer", "--expire-time=5000"],
       [title, body], {}, function(result) {
         notifyCtx = null
         if (!result.ok) {
-          console.warn("appimage service: notify-send failed:",
+          console.warn("appetizer service: notify-send failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
         }
         drainNotifyQueue()

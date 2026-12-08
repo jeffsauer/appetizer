@@ -1,6 +1,6 @@
 // ---- duplicate menu-entry scan document parse ────────────────────────────────
 // The additive `duplicates` key on the mutation verbs' JSON documents: the
-// scan's own shape (backend/omarchy_appimage/commands/verify_menu.py).
+// scan's own shape (backend/appetizer/commands/verify_menu.py).
 // Tolerant parse: anything unusable normalizes to null, never a made-up
 // verdict; groups with fewer than two usable entries never reach the caller.
 

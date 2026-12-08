@@ -1,7 +1,7 @@
 # commands/exec_scale.py — the `--exec-with-scale` verb.
 # Released under the GNU GPL-3.0 — see the repo's LICENSE for terms.
 #
-# A thin verb over omarchy_appimage.exec_scale: everything after the image
+# A thin verb over appetizer.exec_scale: everything after the image
 # path is the image's own argument list and is forwarded UNTOUCHED to
 # os.execve, including tokens that look like options. The verb accepts no
 # options of its own: only the first token is ours, and it must be a plain

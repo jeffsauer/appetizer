@@ -24,9 +24,9 @@ from unittest import mock
 from helpers import FakeXDGTestCase, make_minimal_elf
 from cli_support import InProcessCliMixin
 
-from omarchy_appimage import cli, extractor
-from omarchy_appimage.provider_types import AppImageUpdateLogic
-from omarchy_appimage.desktop_entry import DesktopEntry
+from appetizer import cli, extractor
+from appetizer.provider_types import AppImageUpdateLogic
+from appetizer.desktop_entry import DesktopEntry
 
 
 def _write_dwarfs_appimage(path, extra=b'payload'):

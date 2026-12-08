@@ -16,12 +16,12 @@ from helpers import FakeXDGTestCase, download_fixture
 
 from test_icon import build_png
 
-from omarchy_appimage.icon import sanitize_icon as _sanitize_icon, retained_bytes as _retained_bytes
+from appetizer.icon import sanitize_icon as _sanitize_icon, retained_bytes as _retained_bytes
 
-from omarchy_appimage.desktop_entry import DesktopEntry
-from omarchy_appimage.provider import AppImageListElement, InstalledStatus
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage import jobs
+from appetizer.desktop_entry import DesktopEntry
+from appetizer.provider import AppImageListElement, InstalledStatus
+from appetizer.ini_config import Config
+from appetizer import jobs
 
 
 class VerifyMenuCliTests(FakeXDGTestCase):
@@ -1198,7 +1198,7 @@ class RefreshMenuNamesTests(FakeXDGTestCase):
 
     def _write_settings(self, flag):
         config_dir = os.path.join(self.config_home,
-                                  'io.github.jeffsauer.appimage-bar-widget')
+                                  'io.github.jeffsauer.appetizer')
         os.makedirs(config_dir, exist_ok=True)
         with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
             json.dump({'include_version_in_menu': flag}, f)
@@ -1294,7 +1294,7 @@ class RefreshMenuNamesTests(FakeXDGTestCase):
     def test_other_fields_and_apps_ini_are_never_touched(self):
         entry = self._entry('fakeapp.desktop', 'Fake App (1.0)', comment='Keep me')
         apps_ini = os.path.join(self.config_home,
-                                'io.github.jeffsauer.appimage-bar-widget',
+                                'io.github.jeffsauer.appetizer',
                                 'apps.ini')
         before_ini = None
         if os.path.isfile(apps_ini):
@@ -1359,7 +1359,7 @@ class IconNeverRaisesTests(FakeXDGTestCase):
         os.makedirs(self.applications_dir, exist_ok=True)
 
     def test_corrupt_entry_is_a_reported_error_not_a_crash(self):
-        import omarchy_appimage.commands.verify_menu as vm
+        import appetizer.commands.verify_menu as vm
         missing = os.path.join(self.managed_dir, 'ghost.appimage')
         verdicts, actions = vm._plan_icons(
             [{'name': 'Broken'},
@@ -1381,14 +1381,14 @@ class IconNeverRaisesTests(FakeXDGTestCase):
 
     def test_plan_stage_exception_degrades_to_empty_result(self):
         from unittest.mock import patch
-        import omarchy_appimage.commands.verify_menu as vm
-        with patch('omarchy_appimage.commands.verify_menu._plan_icons',
+        import appetizer.commands.verify_menu as vm
+        with patch('appetizer.commands.verify_menu._plan_icons',
                    side_effect=RuntimeError('boom')):
             self.assertEqual(vm.icons_for_menu(), [])
 
     def test_collect_stage_exception_degrades_to_empty_result(self):
         from unittest.mock import patch
-        import omarchy_appimage.commands.verify_menu as vm
-        with patch('omarchy_appimage.commands.verify_menu._collect_entries',
+        import appetizer.commands.verify_menu as vm
+        with patch('appetizer.commands.verify_menu._collect_entries',
                    side_effect=RuntimeError('boom')):
             self.assertEqual(vm.icons_for_menu(), [])

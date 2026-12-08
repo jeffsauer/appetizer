@@ -1,4 +1,4 @@
-# CI for "AppImage for Omarchy".
+# CI for "Appetizer".
 #
 # Lean by design (PRD §2): five quick jobs on stock runners — no Omarchy,
 # no Quickshell. They cover exactly what the project itself accepts:
@@ -83,8 +83,8 @@ jobs:
 
           # Plugin id: exact and not in the reserved omarchy.* namespace.
           plugin_id = manifest.get('id', '')
-          if plugin_id != 'io.github.jeffsauer.appimage-bar-widget':
-              errors.append(f'manifest id: expected io.github.jeffsauer.appimage-bar-widget, got {plugin_id!r}')
+          if plugin_id != 'io.github.jeffsauer.appetizer':
+              errors.append(f'manifest id: expected io.github.jeffsauer.appetizer, got {plugin_id!r}')
           if plugin_id.startswith('omarchy.'):
               errors.append(f'manifest id: {plugin_id!r} must not use the reserved omarchy.* prefix')
 
@@ -136,7 +136,7 @@ jobs:
           # (manifest, root QML, README/LICENSE, lib/, icons/, backend).
           paths = ['manifest.json', 'README.md', 'LICENSE', 'backend/main.py']
           paths += [n for n in os.listdir('.') if n.endswith('.qml') and os.path.isfile(n)]
-          for d in ('lib', 'icons', 'backend/omarchy_appimage'):
+          for d in ('lib', 'icons', 'backend/appetizer'):
               for root, dirs, files in os.walk(d):
                   dirs[:] = [x for x in dirs if x != '__pycache__']
                   paths += [os.path.join(root, f) for f in files]

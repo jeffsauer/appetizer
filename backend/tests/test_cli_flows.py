@@ -17,7 +17,7 @@ from unittest import mock
 from cli_support import InProcessCliMixin
 from helpers import (FakeXDGTestCase, FixtureHTTPServer, download_fixture)
 
-from omarchy_appimage import cli, net
+from appetizer import cli, net
 
 
 class UpdateFlowTests(InProcessCliMixin, FakeXDGTestCase):
@@ -90,7 +90,7 @@ class UpdateFlowTests(InProcessCliMixin, FakeXDGTestCase):
         return mock.patch.object(net, 'fetch_json', return_value=release)
 
     def _state_path(self) -> str:
-        return os.path.join(self.config_home, 'io.github.jeffsauer.appimage-bar-widget',
+        return os.path.join(self.config_home, 'io.github.jeffsauer.appetizer',
                             'updates-state.json')
 
     def test_update_end_to_end(self):

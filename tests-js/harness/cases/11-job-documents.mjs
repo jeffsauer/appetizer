@@ -13,7 +13,7 @@ export function run() {
 
   // Contract parity with the writer, read from jobs.py source: a backend
   // constant change fails here until lib/JobDocs.js mirrors it.
-  const jobsPy = readFileSync(new URL("../../../backend/omarchy_appimage/jobs.py", import.meta.url), "utf8")
+  const jobsPy = readFileSync(new URL("../../../backend/appetizer/jobs.py", import.meta.url), "utf8")
   const staleFromSource = Number(jobsPy.match(/JOB_STALE_AFTER_SECONDS = (\d+)/)[1])
   check("STALE_AFTER_SECONDS mirrors jobs.py",
     JobDocs.STALE_AFTER_SECONDS === staleFromSource && staleFromSource === 120)

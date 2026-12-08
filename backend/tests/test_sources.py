@@ -10,8 +10,8 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase, FixtureHTTPServer
 
-from omarchy_appimage import cli, net, provider, updaters
-from omarchy_appimage.updaters import (POLICY_REDUCED, POLICY_STRICT,
+from appetizer import cli, net, provider, updaters
+from appetizer.updaters import (POLICY_REDUCED, POLICY_STRICT,
                                        StaticFileUpdater, UpdateError)
 
 MAGIC = b'\x7fELF\x02\x01\x01\x00\x41\x49\x02' + b'padding' * 6

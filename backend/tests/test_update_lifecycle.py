@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import cli, jobs
+from appetizer import cli, jobs
 
 
 class LifecycleTestCase(FakeXDGTestCase):

@@ -1,7 +1,7 @@
 # jobs.py — background update-job documents (stdlib only).
 # Released under the GNU GPL-3.0 — see the repo's LICENSE for terms.
 #
-# One document per app at $XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/
+# One document per app at $XDG_STATE_HOME/io.github.jeffsauer.appetizer/
 # jobs/<desktop id>.json, written by the detached --update --async runner
 # and read by any CLI invocation. Every rewrite is atomic
 # (utils.atomic_write), so a reader always sees a complete document.

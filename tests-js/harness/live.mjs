@@ -29,7 +29,7 @@ const PREVIEW_APPIMAGE = (() => {
 let fixture = null
 
 const build = () => {
-  const sandbox = mkdtempSync(join(tmpdir(), "appimage-harness-"))
+  const sandbox = mkdtempSync(join(tmpdir(), "appetizer-harness-"))
   const home = join(sandbox, "home")
   const dataHome = join(sandbox, "data")
   const configHome = join(sandbox, "config")
@@ -59,7 +59,7 @@ const build = () => {
   const staleDesktop = join(applications, "stale.desktop")
   rmSync(staleDesktop)
 
-  const configDir = join(configHome, "io.github.jeffsauer.appimage-bar-widget")
+  const configDir = join(configHome, "io.github.jeffsauer.appetizer")
   mkdirSync(configDir, { recursive: true })
   // The managed folder must match where the fixture writes apps: the plugin
   // manages only appimages_default_folder.

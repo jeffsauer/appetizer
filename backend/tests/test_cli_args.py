@@ -16,7 +16,7 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import cli, constants
+from appetizer import cli, constants
 
 
 class UnknownOptionTests(FakeXDGTestCase):

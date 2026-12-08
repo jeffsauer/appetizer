@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from omarchy_appimage import procs, utils
+from appetizer import procs, utils
 
 # Synthetic /proc/mounts content: two FUSE AppImage mounts (as produced
 # by running type-2 AppImages, one with octal-escaped spaces in the

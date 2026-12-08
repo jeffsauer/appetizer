@@ -21,11 +21,11 @@ from types import SimpleNamespace
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import constants, launch
-from omarchy_appimage import extractor
-from omarchy_appimage.desktop_entry import DesktopEntry
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.provider import (AppImageListElement, AppImageProvider,
+from appetizer import constants, launch
+from appetizer import extractor
+from appetizer.desktop_entry import DesktopEntry
+from appetizer.ini_config import Config
+from appetizer.provider import (AppImageListElement, AppImageProvider,
                                        AppImageUpdateLogic, InstalledStatus,
                                        InternalError)
 
@@ -296,7 +296,7 @@ class EntryPointLaunchTests(InstallPlanTestCase):
         el = self.element()
         self.provider.install_file(el)
 
-        from omarchy_appimage import provider as provider_module
+        from appetizer import provider as provider_module
         listed = provider_module.AppImageProvider().list_installed()
 
         self.assertEqual(len(listed), 1)
@@ -349,7 +349,7 @@ class EntryPointLaunchTests(InstallPlanTestCase):
         # three-artifact removal already covers the whole integrate
         # footprint: no orphan (launcher shim, wrapper script, ...) can
         # be left behind
-        from omarchy_appimage import provider as provider_module
+        from appetizer import provider as provider_module
         el = self.element()
         self.provider.install_file(el)
         listed = provider_module.AppImageProvider().list_installed()
@@ -417,7 +417,7 @@ class IncludeVersionInMenuTests(InstallPlanTestCase):
         import json
         import os
         config_dir = os.path.join(self.config_home,
-                                  'io.github.jeffsauer.appimage-bar-widget')
+                                  'io.github.jeffsauer.appetizer')
         os.makedirs(config_dir, exist_ok=True)
         with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
             json.dump({'include_version_in_menu': flag}, f)
@@ -601,31 +601,31 @@ class RecordedAppNameTests(unittest.TestCase):
         return SimpleNamespace(getName=lambda: name)
 
     def test_the_keep_version_suffix_is_dropped(self):
-        from omarchy_appimage.provider_install import _recorded_app_name
+        from appetizer.provider_install import _recorded_app_name
         self.assertEqual(
             _recorded_app_name(self._entry('Demo App (2.0)'), '2.0', ''),
             'Demo App')
 
     def test_another_parenthetical_survives(self):
-        from omarchy_appimage.provider_install import _recorded_app_name
+        from appetizer.provider_install import _recorded_app_name
         self.assertEqual(
             _recorded_app_name(self._entry('Foo (Fork)'), '2.0', ''),
             'Foo (Fork)')
 
     def test_a_versionless_entry_keeps_its_name(self):
-        from omarchy_appimage.provider_install import _recorded_app_name
+        from appetizer.provider_install import _recorded_app_name
         self.assertEqual(
             _recorded_app_name(self._entry('Terax'), '', ''), 'Terax')
 
     def test_an_empty_entry_name_falls_back_to_the_installed_file(self):
-        from omarchy_appimage.provider_install import _recorded_app_name
+        from appetizer.provider_install import _recorded_app_name
         self.assertEqual(
             _recorded_app_name(self._entry(''), None,
                                '/apps/biscuit.appimage'),
             'biscuit')
 
     def test_a_supplied_name_wins_over_the_element_name(self):
-        from omarchy_appimage.ini_config import Config
+        from appetizer.ini_config import Config
         el = SimpleNamespace(name='update',
                              file_path='/apps/demo.appimage')
         with self._isolated_config():
@@ -634,7 +634,7 @@ class RecordedAppNameTests(unittest.TestCase):
                 Config.get_app_config(el)['name'], 'Demo App')
 
     def test_the_element_name_is_still_the_default(self):
-        from omarchy_appimage.ini_config import Config
+        from appetizer.ini_config import Config
         el = SimpleNamespace(name='Demo App',
                              file_path='/apps/demo.appimage')
         with self._isolated_config():

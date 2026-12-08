@@ -25,7 +25,7 @@ python3 <plugin_dir>/backend/main.py [OPTION]...
   result, never a failure).
 - The AppImage is **never executed** (metadata is read with a built-in
   squashfs reader; updates download and re-integrate the new file).
-- `OMARCHY_APPIMAGE_DEBUG=1` enables debug logging (stderr), including
+- `APPETIZER_DEBUG=1` enables debug logging (stderr), including
   `--update` download progress.
 
 ## Output purity
@@ -772,10 +772,10 @@ byte is downloaded.
   the pipeline proved about that app (`commands/update.py`'s
   `_retire_update_verdict`, re-exported as `cli._retire_update_verdict`;
   ticket #56 split cli.py into per-verb modules under
-  backend/omarchy_appimage/commands/ — envelope helpers, integrate/preview,
+  backend/appetizer/commands/ — envelope helpers, integrate/preview,
   listing, checks, update, jobs, settings, urls — with cli.py keeping the
   usage text, dispatch table and main, and re-exporting every moved name
-  so `omarchy_appimage.cli.<name>` stays the public import surface).
+  so `appetizer.cli.<name>` stays the public import surface).
 
 Real example output (success) — the `duplicates` key (see *Duplicate menu-
 entry scan*) is **additive** and present on every mutation document:
@@ -855,13 +855,13 @@ returns immediately.
 Real example output (job-started, exit 0):
 
 ```json
-{"schema_version": 1, "result": "job-started", "desktop_id": "neovim.desktop", "job_path": "/home/user/.local/state/io.github.jeffsauer.appimage-bar-widget/jobs/neovim.json", "log_path": "/home/user/.local/state/io.github.jeffsauer.appimage-bar-widget/jobs/neovim.log", "pid": 12345}
+{"schema_version": 1, "result": "job-started", "desktop_id": "neovim.desktop", "job_path": "/home/user/.local/state/io.github.jeffsauer.appetizer/jobs/neovim.json", "log_path": "/home/user/.local/state/io.github.jeffsauer.appetizer/jobs/neovim.log", "pid": 12345}
 ```
 
 #### Job documents
 
 One JSON document per app at
-`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/<desktop id stem>.json`
+`$XDG_STATE_HOME/io.github.jeffsauer.appetizer/jobs/<desktop id stem>.json`
 (`$XDG_STATE_HOME` is honoured like `XDG_DATA_HOME`/`XDG_CONFIG_HOME`,
 default `~/.local/state`). Every rewrite is atomic (temp file +
 `os.replace`) — on every phase change and progress tick, plus a heartbeat
@@ -913,7 +913,7 @@ silently (debug log only — there is no expiry notification):
   dir in the CLI's foreground, so the listing hook sweeps at most once
   per `janitor.SWEEP_THROTTLE_SECONDS` = **300 s**
   (`janitor.sweep_throttled()`, recorded in
-  `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` — the plugin
+  `$XDG_STATE_HOME/io.github.jeffsauer.appetizer/last-sweep` — the plugin
   state dir, never the temp area the sweep cleans). A **missing or
   corrupt marker sweeps** (the throttle is an optimisation, never a
   precondition). An async job start still sweeps **unconditionally**
@@ -1036,7 +1036,7 @@ Behaviour:
    sent, best-effort:
 
    ```sh
-   notify-send -a 'AppImage for Omarchy' --expire-time=5000 \
+   notify-send -a 'Appetizer' --expire-time=5000 \
        'AppImage updates available' '<N> update(s) available — click the AppImage icon in the bar.'
    ```
 
@@ -1108,7 +1108,7 @@ today's path-field UX.
 
 **Discipline** (same as every other child process, see the security
 model): one absolute whole-operation deadline of **600 s**
-(`DEFAULT_DEADLINE_SECONDS` in `omarchy_appimage/pick_file.py`) covers
+(`DEFAULT_DEADLINE_SECONDS` in `appetizer/pick_file.py`) covers
 probe, call, signal wait and zenity together — a stuck dialog yields a
 typed timeout error, never a hang. One-shot children run through the
 bounded-output `run_command` (10 MiB/stream cap, own process group,
@@ -1147,14 +1147,14 @@ Plain text (no `--json`): `picked` prints the path, `cancelled` /
 ### `--exec-with-scale <image> [args...]` — the launch contract
 
 Every launch the plugin performs ends at this verb (tickets #32–#35).
-One module, `omarchy_appimage/launch.py`, is the **single launch-command
+One module, `appetizer/launch.py`, is the **single launch-command
 builder**: the desktop-entry writer (`provider_install`), the
 clobbered-desktop repair (`provider_listing._repair_clobbered_desktop`)
 and the listing's panel keys (`launch_argv`, `launch_scale_argv` in
 `commands/envelope.py`) all serialize through it, and nothing passes
 through a shell anywhere on the path — commands are argv lists end to
-end. Mechanism in `omarchy_appimage/exec_scale.py`, the verb wrapper in
-`omarchy_appimage/commands/exec_scale.py`.
+end. Mechanism in `appetizer/exec_scale.py`, the verb wrapper in
+`appetizer/commands/exec_scale.py`.
 
 **The scale rule.** Launches the AppImage at `<image>` with `GDK_SCALE`
 set to the **focused monitor's** scale factor, so an XWayland client
@@ -1704,12 +1704,12 @@ meaning, so readers that ignore unknown keys are unaffected
 | `$XDG_DATA_HOME/Trash/{files,info}` | FreeDesktop trash used by `--remove` |
 | `~/Applications` (managed folder) | Integrated AppImages |
 | `~/Applications/.icons` | Extracted icons (`<desktop-id-stem>.<ext>`, referenced by absolute path in the desktop entry — the stem is the `.desktop` entry's basename, not the AppImage file's name) |
-| `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/settings.json` | User settings |
-| `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` | Per-app metadata (`[app.<md5>]`) and update sources (`[app.<md5>.update_manager]`, `manager` + config keys, booleans stored as `true`/`false`), INI format compatible with GearLever |
-| `$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/updates-state.json` | Per-app pending-update record (desktop id falls back to the AppImage basename), one entry per app: `{"signature": "<available_version>|<download_size>", "installable": true \| false \| null, "path": "<absolute AppImage path>", "version": "<release version the source named, "" when it names none>"}`. An entry present means a pending release is known for that app; a legacy plain-signature entry is still read as pending, with no version and no verdict. Written by `--list-updates` and `--fetch-updates` (merged per app, never rebuilt wholesale) and retired by a successful `--update` |
-| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
-| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
-| `$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
+| `$XDG_CONFIG_HOME/io.github.jeffsauer.appetizer/settings.json` | User settings |
+| `$XDG_CONFIG_HOME/io.github.jeffsauer.appetizer/apps.ini` | Per-app metadata (`[app.<md5>]`) and update sources (`[app.<md5>.update_manager]`, `manager` + config keys, booleans stored as `true`/`false`), INI format compatible with GearLever |
+| `$XDG_CONFIG_HOME/io.github.jeffsauer.appetizer/updates-state.json` | Per-app pending-update record (desktop id falls back to the AppImage basename), one entry per app: `{"signature": "<available_version>|<download_size>", "installable": true \| false \| null, "path": "<absolute AppImage path>", "version": "<release version the source named, "" when it names none>"}`. An entry present means a pending release is known for that app; a legacy plain-signature entry is still read as pending, with no version and no verdict. Written by `--list-updates` and `--fetch-updates` (merged per app, never rebuilt wholesale) and retired by a successful `--update` |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appetizer/jobs/` | Background job documents (`<desktop id stem>.json`) and their size-capped logs (`<stem>.log`) written by `--update --async` |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appetizer/sanitized-icons.json` | Per-icon verdict registry of the display gate (ticket #62): `{ "<absolute icon path>": {"v": <SANITIZER_VERSION>, "s": <size>, "m": <mtime_ns>} }`. An entry means the sanitiser version `v` proved that exact file (size + mtime_ns matched); the listing re-proves anything else and rewrites refused-but-sanitisable icons in place. Best-effort bookkeeping — missing/corrupt file costs a re-verification, never an error |
+| `$XDG_STATE_HOME/io.github.jeffsauer.appetizer/last-sweep` | The janitor throttle marker, JSON `{"v": <SANITIZER_VERSION>, "at": <epoch>}`, stamped **after** a completed sweep — an interrupted sweep leaves the old marker so the next poll re-sweeps. The throttle holds only when `v` names the current sanitiser and `at` is inside the 300 s window; a legacy bare-float marker reads as version 0 (one forced re-sweep), and a missing/corrupt/future marker still sweeps |
 
 ### XDG override behaviour (required for tests/sandboxes)
 

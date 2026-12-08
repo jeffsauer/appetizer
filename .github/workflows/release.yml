@@ -1,4 +1,4 @@
-# Release flow for "AppImage for Omarchy".
+# Release flow for "Appetizer".
 #
 # tag v<version> → verify manifest parity → test → package → publish.
 # Pushing a v* tag re-runs the CI quality gates, packages the runtime
@@ -81,16 +81,16 @@ jobs:
           mkdir -p "staging/$plugin_id" dist
 
           # The runtime copy set: manifest, root QML, lib/, icons/,
-          # backend/main.py, backend/omarchy_appimage/ (source only),
+          # backend/main.py, backend/appetizer/ (source only),
           # README, LICENSE. No tests, PRD, docs, or preview.png.
           cp -a -- manifest.json README.md LICENSE ./*.qml "staging/$plugin_id/"
           mkdir -p "staging/$plugin_id/lib" \
                    "staging/$plugin_id/icons" \
-                   "staging/$plugin_id/backend/omarchy_appimage"
+                   "staging/$plugin_id/backend/appetizer"
           cp -a -- lib/. "staging/$plugin_id/lib/"
           cp -a -- icons/. "staging/$plugin_id/icons/"
           cp -a -- backend/main.py "staging/$plugin_id/backend/"
-          cp -a -- backend/omarchy_appimage/*.py "staging/$plugin_id/backend/omarchy_appimage/"
+          cp -a -- backend/appetizer/*.py "staging/$plugin_id/backend/appetizer/"
 
           # Defense in depth: strip bytecode
           # (unittest above may have produced fresh __pycache__ dirs.)
@@ -146,14 +146,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/io.github.jeffsauer.appimage-bar-widget-$VERSION.zip" \
-            --title "AppImage for Omarchy $VERSION" \
+          gh release create "$GITHUB_REF_NAME" "dist/io.github.jeffsauer.appetizer-$VERSION.zip" \
+            --title "Appetizer $VERSION" \
             --notes-file changelog.md
 
       - name: Upload zip as workflow artifact (dry run)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: io.github.jeffsauer.appimage-bar-widget-${{ steps.version.outputs.version }}
+          name: io.github.jeffsauer.appetizer-${{ steps.version.outputs.version }}
           path: dist/*.zip
           if-no-files-found: error

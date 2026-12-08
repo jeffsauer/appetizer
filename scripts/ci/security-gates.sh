@@ -30,7 +30,7 @@ fail() {
 
 # --- Gate 1: backend invariant greps. ---------------------------------------
 # The scans are RECURSIVE (rglob): the CLI verbs live in
-# backend/omarchy_appimage/commands/ since ticket #56, and a subpackage
+# backend/appetizer/commands/ since ticket #56, and a subpackage
 # must never be a scan blind spot.
 # One scan per review finding; each violation prints a ::error:: line so the
 # GitHub run annotation points at the guilty rule.
@@ -40,7 +40,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path.cwd()
-PKG = ROOT / 'backend' / 'omarchy_appimage'
+PKG = ROOT / 'backend' / 'appetizer'
 QML = sorted(ROOT.glob('*.qml'))
 
 errors = []

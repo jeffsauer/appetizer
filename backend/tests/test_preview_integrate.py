@@ -20,8 +20,8 @@ from helpers import (FakeXDGTestCase, download_fixture, make_minimal_elf)
 
 from cli_support import InProcessCliMixin
 
-from omarchy_appimage import cli, net
-from omarchy_appimage.provider import AppImageListElement, InstalledStatus
+from appetizer import cli, net
+from appetizer.provider import AppImageListElement, InstalledStatus
 
 
 class OfflinePreviewMixin:

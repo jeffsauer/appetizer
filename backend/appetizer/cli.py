@@ -5,7 +5,7 @@
 # integrate/preview, listing/removal, update checks, the update pipeline,
 # the async job runner and the settings verbs. This module stays the PUBLIC
 # import surface: every moved name is re-exported below, so
-# `omarchy_appimage.cli.<name>` keeps working for backend/main.py, the
+# `appetizer.cli.<name>` keeps working for backend/main.py, the
 # tests and CONTRACT.md, including the monkeypatch seams the suite patches
 # here (cli.run_update, cli.run_command, cli._stdin_is_tty,
 # cli._spawn_update_job, cli._cmd_update_async).

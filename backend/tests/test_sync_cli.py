@@ -20,11 +20,11 @@ from helpers import FakeXDGTestCase, download_fixture
 
 def _read_fixture_icon(fixture):
     """The icon bytes the fixture ships, via the backend's own extractor."""
-    from omarchy_appimage.extractor import read_icon_in_place
+    from appetizer.extractor import read_icon_in_place
     return read_icon_in_place(fixture)
 
 
-SENTINEL_REL = os.path.join('io.github.jeffsauer.appimage-bar-widget',
+SENTINEL_REL = os.path.join('io.github.jeffsauer.appetizer',
                             'first-run-integrated.json')
 
 
@@ -213,7 +213,7 @@ class SyncCliTests(FakeXDGTestCase):
     def test_sync_rewrites_names_to_match_the_version_setting(self):
         # a hand-placed entry with a known version (no apps.ini record),
         # written the way the icon tests do
-        from omarchy_appimage.desktop_entry import DesktopEntry
+        from appetizer.desktop_entry import DesktopEntry
         os.makedirs(self.managed_dir, exist_ok=True)
         appimage = os.path.join(self.managed_dir, 'fakeapp.appimage')
         Path(appimage).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
@@ -253,7 +253,7 @@ X-AppImage-Version=9.9
 
     def _write_include_version(self, flag):
         config_dir = os.path.join(self.config_home,
-                                  'io.github.jeffsauer.appimage-bar-widget')
+                                  'io.github.jeffsauer.appetizer')
         os.makedirs(config_dir, exist_ok=True)
         with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
             json.dump({'include_version_in_menu': flag}, f)
@@ -349,7 +349,7 @@ Terminal=false
         with open(desktop) as f:
             self.assertIn(f'Icon={icon}', f.read())
         # no apps.ini record is created for the hand-placed entry
-        from omarchy_appimage import ini_config
+        from appetizer import ini_config
         records = [rec for _s, rec in ini_config.Config.iter_app_records()]
         self.assertEqual(records, [])
 

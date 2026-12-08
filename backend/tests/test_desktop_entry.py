@@ -9,7 +9,7 @@ from pathlib import Path
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage.desktop_entry import DesktopEntry
+from appetizer.desktop_entry import DesktopEntry
 
 SAMPLE = '''[Desktop Entry]
 Type=Application

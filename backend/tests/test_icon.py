@@ -13,8 +13,8 @@ from unittest import mock
 import helpers  # noqa: F401  — puts backend/ on sys.path (as the other suites do)
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import icon, janitor
-from omarchy_appimage.extractor import _find_icon, image_format
+from appetizer import icon, janitor
+from appetizer.extractor import _find_icon, image_format
 
 
 def _chunk(ctype: bytes, body: bytes) -> bytes:

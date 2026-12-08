@@ -3,7 +3,7 @@
 #
 # Every place that writes or spawns a launch (the desktop-entry writer at
 # integrate time, the clobbered-desktop repair, the panel's launch action)
-# builds its command through omarchy_appimage.launch. The pins below are
+# builds its command through appetizer.launch. The pins below are
 # byte-identity pins: the generated `Exec=` text and the spawned argv must
 # stay exactly what the pre-#32 assembly produced at each site.
 
@@ -12,7 +12,7 @@ import sys
 import unittest
 
 import helpers  # noqa: F401 — puts the backend dir on sys.path
-from omarchy_appimage import launch
+from appetizer import launch
 
 
 class MergeEnvVariablesTests(unittest.TestCase):

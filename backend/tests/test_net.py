@@ -25,7 +25,7 @@ from unittest import mock
 
 from helpers import BACKEND_DIR, FakeXDGTestCase
 
-from omarchy_appimage import net
+from appetizer import net
 
 
 def _addr_info(ip: str, port: int = 0) -> list:
@@ -317,7 +317,7 @@ class _RedirectHandler(BaseHTTPRequestHandler):
 
 
 class EnvKillSwitchTests(unittest.TestCase):
-    """Round 2: the old OMARCHY_APPIMAGE_ALLOW_LOCAL_HTTP environment
+    """Round 2: the old APPETIZER_ALLOW_LOCAL_HTTP environment
     kill switch is gone — an inherited environment must not be able to
     open the transport guards (tests patch net._ALLOW_LOCAL_FOR_TESTS
     with mock.patch.object instead). Proven in a fresh interpreter with
@@ -327,7 +327,7 @@ class EnvKillSwitchTests(unittest.TestCase):
         child = (
             'import sys\n'
             f'sys.path.insert(0, {BACKEND_DIR!r})\n'
-            'from omarchy_appimage import net\n'
+            'from appetizer import net\n'
             'assert net._ALLOW_LOCAL_FOR_TESTS is False, \\\n'
             '    "seam opened: %r" % net._ALLOW_LOCAL_FOR_TESTS\n'
             'try:\n'
@@ -338,7 +338,7 @@ class EnvKillSwitchTests(unittest.TestCase):
             '    raise SystemExit("loopback accepted despite the guard")\n'
         )
         env = dict(os.environ)
-        env['OMARCHY_APPIMAGE_ALLOW_LOCAL_HTTP'] = '1'
+        env['APPETIZER_ALLOW_LOCAL_HTTP'] = '1'
         result = subprocess.run(
             [sys.executable, '-B', '-c', child], env=env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

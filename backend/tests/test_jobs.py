@@ -23,8 +23,8 @@ import helpers
 from helpers import FakeXDGTestCase, FixtureHTTPServer, download_fixture
 from cli_support import InProcessCliMixin
 
-from omarchy_appimage import cli, extractor, jobs, net, updaters, utils
-from omarchy_appimage.ini_config import Config
+from appetizer import cli, extractor, jobs, net, updaters, utils
+from appetizer.ini_config import Config
 
 BACKEND_DIR = helpers.BACKEND_DIR
 
@@ -687,7 +687,7 @@ class AsyncJobFlowTests(InProcessCliMixin, FakeXDGTestCase):
         # pre-seed a pending-notification marker: a successful job must
         # drop it (inherited from run_update, not duplicated)
         state_path = os.path.join(
-            self.config_home, 'io.github.jeffsauer.appimage-bar-widget',
+            self.config_home, 'io.github.jeffsauer.appetizer',
             'updates-state.json')
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
         Path(state_path).write_text(
@@ -781,7 +781,7 @@ class AsyncDetachSubprocessTests(FakeXDGTestCase):
         Path(seam_dir, 'sitecustomize.py').write_text(
             'import sys\n'
             f'sys.path.insert(0, {BACKEND_DIR!r})\n'
-            'from omarchy_appimage import net\n'
+            'from appetizer import net\n'
             'net._ALLOW_LOCAL_FOR_TESTS = True\n')
         self.seam_dir = seam_dir
 

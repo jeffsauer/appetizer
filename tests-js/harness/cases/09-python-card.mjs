@@ -19,11 +19,11 @@ export function run() {
     Model.strings.pythonInstallPrepFailed.includes("nothing was installed")
     && !Model.strings.pythonInstallPrepFailed.includes("terminal and try"))
   check("python marker paths", Model.pythonMarkerPaths("/run/user/1").failure
-      === "/run/user/1/appimage-plugin-python-install.failed"
+      === "/run/user/1/appetizer-plugin-python-install.failed"
     && Model.pythonMarkerPaths("/run/user/1").complete
-      === "/run/user/1/appimage-plugin-python-install.complete")
+      === "/run/user/1/appetizer-plugin-python-install.complete")
   check("python marker paths tolerate empty dir", Model.pythonMarkerPaths("").failure
-    === "/appimage-plugin-python-install.failed")
+    === "/appetizer-plugin-python-install.failed")
 
   const installArgv = Model.pythonInstallArgv()
   check("python install argv opens omarchy floating terminal", installArgv.slice(0, 6).join(" ")
@@ -35,9 +35,9 @@ export function run() {
     presented.indexOf("/usr/bin/rm -f") !== -1
     && presented.indexOf("/usr/bin/rm -f") < presented.indexOf("/usr/bin/omarchy pkg add"))
   check("python install command touches complete marker on success",
-    presented.includes(': > "${XDG_RUNTIME_DIR:?}/appimage-plugin-python-install.complete"'))
+    presented.includes(': > "${XDG_RUNTIME_DIR:?}/appetizer-plugin-python-install.complete"'))
   check("python install command writes status to failure marker",
-    presented.includes('printf \'%s\\n\' "$status" > "${XDG_RUNTIME_DIR:?}/appimage-plugin-python-install.failed"'))
+    presented.includes('printf \'%s\\n\' "$status" > "${XDG_RUNTIME_DIR:?}/appetizer-plugin-python-install.failed"'))
   check("python install command preserves exit status",
     presented.includes('(exit "$status")'))
   check("python install command absolute paths only",
@@ -88,8 +88,8 @@ export function run() {
   check("python prep argv shape", prepArgv[0] === "/usr/bin/sh" && prepArgv[1] === "-c"
     && typeof prepScript === "string" && prepArgv[3] === "/usr/bin/sh"
     && prepArgv[4] === "/run/user/1"
-    && prepArgv[5] === "/run/user/1/appimage-plugin-python-install.failed"
-    && prepArgv[6] === "/run/user/1/appimage-plugin-python-install.complete",
+    && prepArgv[5] === "/run/user/1/appetizer-plugin-python-install.failed"
+    && prepArgv[6] === "/run/user/1/appetizer-plugin-python-install.complete",
     JSON.stringify(prepArgv))
   check("python prep argv passes empty dir verbatim",
     Model.pythonInstallPrepArgv("")[4] === "")

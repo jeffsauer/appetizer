@@ -1,4 +1,6 @@
-# AppImage Bar Widget
+# Appetizer
+
+Little portable bites of software — an AppImage manager for the Omarchy bar.
 
 forked from [AppImage for Omarchy](https://github.com/glasschan/appimage-for-omarchy/)
 
@@ -92,14 +94,14 @@ Everything happens through Omarchy itself — the plugin ships no install
 scripts and has no manual setup steps:
 
 ```sh
-omarchy plugin add https://github.com/jeffsauer/appimage-bar-widget --enable
+omarchy plugin add https://github.com/jeffsauer/appetizer --enable
 ```
 
 Update and removal go through the shell too:
 
 ```sh
-omarchy plugin update io.github.jeffsauer.appimage-bar-widget   # then: omarchy restart shell
-omarchy plugin remove io.github.jeffsauer.appimage-bar-widget
+omarchy plugin update io.github.jeffsauer.appetizer   # then: omarchy restart shell
+omarchy plugin remove io.github.jeffsauer.appetizer
 ```
 
 ### Python dependency (authorized in the panel)
@@ -122,14 +124,14 @@ For development, validate and load straight from a checkout:
 
 ```sh
 omarchy plugin validate "$PWD"
-omarchy plugin enable io.github.jeffsauer.appimage-bar-widget
+omarchy plugin enable io.github.jeffsauer.appetizer
 omarchy restart shell
 ```
 
 Then click the bar button, or:
 
 ```sh
-omarchy-shell shell summon io.github.jeffsauer.appimage-bar-widget '{}'
+omarchy-shell shell summon io.github.jeffsauer.appetizer '{}'
 ```
 
 ### Development checks
@@ -403,7 +405,7 @@ not just a substring; when several assets match, the local architecture
 is preferred.
 
 Per-app sources live in
-`$XDG_CONFIG_HOME/io.github.jeffsauer.appimage-bar-widget/apps.ini` (GearLever-
+`$XDG_CONFIG_HOME/io.github.jeffsauer.appetizer/apps.ini` (GearLever-
 compatible INI); global settings in `…/settings.json` —
 `appimages_default_folder`, `include_version_in_menu`, `update_check_enabled`,
 `update_check_interval_minutes` (minimum 15) and
@@ -434,7 +436,7 @@ re-reads the backend's durable record — so it does not appear and vanish
 as the panel refreshes, and it goes away when the update is applied.
 While a job runs, its row shows live progress (percent, plus a byte pair
 when the source declares a real download size). A job's state lives in a
-small document on disk (`$XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/
+small document on disk (`$XDG_STATE_HOME/io.github.jeffsauer.appetizer/
 jobs/`), so closing the panel — or restarting the shell mid-download —
 loses nothing: reopening shows the job still running, and a job whose
 updater died (or whose heartbeat went quiet) shows an interrupted notice
@@ -503,7 +505,7 @@ version, commit, then push a tag `v<version>` (bump first, tag second).
 Pushing the tag triggers [.github/workflows/release.yml](.github/workflows/release.yml),
 which verifies the tag matches the manifest version, runs the same tests
 as CI, packages the runtime file set into
-`io.github.jeffsauer.appimage-bar-widget-<version>.zip` (it unpacks into a folder
+`io.github.jeffsauer.appetizer-<version>.zip` (it unpacks into a folder
 named after the plugin id), and publishes a GitHub Release with
 auto-generated notes. Running the workflow manually (`workflow_dispatch`)
 is a dry run: the zip is uploaded as a build artifact and nothing is

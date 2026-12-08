@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from omarchy_appimage import extractor
-from omarchy_appimage.squashfs import SquashfsError
+from appetizer import extractor
+from appetizer.squashfs import SquashfsError
 
 # A real 1x1 8-bit RGB PNG (IHDR/IDAT/IEND only, no ancillary chunk), so
 # _find_icon's sanitiser accepts it and returns it byte-identically: the

@@ -44,8 +44,8 @@ import helpers
 from helpers import FakeXDGTestCase, FixtureHTTPServer, download_fixture
 from test_jobs import _zsync_control
 
-from omarchy_appimage import cli, jobs, net, utils
-from omarchy_appimage.ini_config import Config
+from appetizer import cli, jobs, net, utils
+from appetizer.ini_config import Config
 
 CAPTURES_DIR = os.path.join(helpers.BACKEND_DIR, '..', 'tests-js', 'captures')
 

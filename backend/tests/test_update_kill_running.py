@@ -18,8 +18,8 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase, FixtureHTTPServer
 
-from omarchy_appimage import cli, jobs, procs, utils
-from omarchy_appimage.ini_config import Config
+from appetizer import cli, jobs, procs, utils
+from appetizer.ini_config import Config
 from test_procs import FakeProbe
 
 MOUNT = '/tmp/.mount_fakeXq8zW'
@@ -298,7 +298,7 @@ class AtomicInstallSeamTests(unittest.TestCase):
         Path(self.dest).write_bytes(b'OLD')
 
     def _seam(self, before_replace):
-        from omarchy_appimage.provider import _atomic_install
+        from appetizer.provider import _atomic_install
         _atomic_install(self.src, self.dest, 0o755,
                         before_replace=before_replace)
         return Path(self.dest).read_bytes()

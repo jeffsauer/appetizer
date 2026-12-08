@@ -10,7 +10,7 @@ from pathlib import Path
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import trash
+from appetizer import trash
 
 
 class TrashTests(FakeXDGTestCase):

@@ -20,7 +20,7 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import cli, pick_file
+from appetizer import cli, pick_file
 
 
 PORTAL_HANDLE = ('/org/freedesktop/portal/desktop/request/'

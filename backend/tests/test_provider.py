@@ -18,11 +18,11 @@ from types import SimpleNamespace
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import constants, launch
-from omarchy_appimage import provider as provider_module
-from omarchy_appimage.desktop_entry import DesktopEntry
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.provider import (AppImageListElement, AppImageProvider,
+from appetizer import constants, launch
+from appetizer import provider as provider_module
+from appetizer.desktop_entry import DesktopEntry
+from appetizer.ini_config import Config
+from appetizer.provider import (AppImageListElement, AppImageProvider,
                                        InstalledStatus, InternalError,
                                        _atomic_install)
 

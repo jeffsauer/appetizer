@@ -35,7 +35,7 @@ from . import constants
 from .utils import run_command
 
 USER_AGENT = (f'{constants.APP_ID}/{constants.BACKEND_VERSION} '
-              '(+https://github.com/jeffsauer/appimage-bar-widget)')
+              '(+https://github.com/jeffsauer/appetizer)')
 
 DEFAULT_TIMEOUT = 20
 

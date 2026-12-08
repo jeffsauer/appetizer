@@ -1,6 +1,6 @@
 // ---- #32 the launch argv comes from the backend -----------------------------
 // The panel used to assemble `env DESKTOPINTEGRATION=1 <path> <args>` in QML;
-// the ONE launch-command builder (omarchy_appimage.launch) owns that assembly
+// the ONE launch-command builder (appetizer.launch) owns that assembly
 // now and the listing reports it as the additive `launch_argv` key. The QML
 // mapping is pinned here; the real backend's output is pinned in case 10.
 

@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import (NVIM_SQUASHFS_OFFSET, FakeXDGTestCase, download_fixture)
 
-from omarchy_appimage.squashfs import (SQUASHFS_MAGIC, SquashfsReader,
+from appetizer.squashfs import (SQUASHFS_MAGIC, SquashfsReader,
                                        SquashfsError)
 
 
@@ -158,7 +158,7 @@ class AccumulationBoundTests(unittest.TestCase):
         self.addCleanup(self.reader.close)
 
     def _dir_inode(self, file_size):
-        from omarchy_appimage.squashfs import _Inode
+        from appetizer.squashfs import _Inode
         node = _Inode()
         node.type = 1  # DIR
         node.file_size = file_size
@@ -167,7 +167,7 @@ class AccumulationBoundTests(unittest.TestCase):
         return node
 
     def test_dir_listing_over_cap_refused(self):
-        from omarchy_appimage.squashfs import SQUASHFS_MAX_DIR_LISTING_BYTES
+        from appetizer.squashfs import SQUASHFS_MAX_DIR_LISTING_BYTES
         node = self._dir_inode(SQUASHFS_MAX_DIR_LISTING_BYTES + 4)
         with self.assertRaisesRegex(SquashfsError, 'directory listing'):
             self.reader._read_dir(node)
@@ -177,13 +177,13 @@ class AccumulationBoundTests(unittest.TestCase):
         self.assertEqual(self.reader._read_dir(node), [])
 
     def test_fragment_count_over_cap_refused(self):
-        from omarchy_appimage.squashfs import SQUASHFS_MAX_FRAGMENT_COUNT
+        from appetizer.squashfs import SQUASHFS_MAX_FRAGMENT_COUNT
         self.reader.fragment_count = SQUASHFS_MAX_FRAGMENT_COUNT + 1
         with self.assertRaisesRegex(SquashfsError, 'fragment table'):
             self.reader._fragment_table()
 
     def test_inode_span_over_cap_refused(self):
-        from omarchy_appimage.squashfs import SQUASHFS_MAX_INODE_SPAN
+        from appetizer.squashfs import SQUASHFS_MAX_INODE_SPAN
         # a symlink whose declared target inflates the span past the cap:
         # the ref must be refused before _stream decompresses the chain
         node = mock.Mock()
@@ -199,7 +199,7 @@ class AccumulationBoundTests(unittest.TestCase):
         self.assertEqual(stream.call_count, 1)  # first window only
 
     def test_meta_cache_is_bounded(self):
-        from omarchy_appimage.squashfs import SQUASHFS_MAX_CACHED_META_BLOCKS
+        from appetizer.squashfs import SQUASHFS_MAX_CACHED_META_BLOCKS
         # many distinct uncompressed metadata blocks at ascending offsets:
         # each 4-byte stored payload, hdr | 0x8000
         blob = b''.join(struct.pack('<HHHH', 0x8000 | 4, 1, 1, 1)
@@ -213,7 +213,7 @@ class AccumulationBoundTests(unittest.TestCase):
                              SQUASHFS_MAX_CACHED_META_BLOCKS)
 
     def test_stream_cache_is_bounded(self):
-        from omarchy_appimage.squashfs import SQUASHFS_MAX_CACHED_STREAMS
+        from appetizer.squashfs import SQUASHFS_MAX_CACHED_STREAMS
         blob = b''.join(struct.pack('<HHHH', 0x8000 | 4, 1, 1, 1)
                         for _ in range(SQUASHFS_MAX_CACHED_STREAMS + 500))
         with open(self.path, 'ab') as f:

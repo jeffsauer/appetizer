@@ -50,7 +50,7 @@ class FakeXDGTestCase(unittest.TestCase):
     """
 
     def setUp(self):
-        self.sandbox = tempfile.mkdtemp(prefix='omarchy-appimage-test-')
+        self.sandbox = tempfile.mkdtemp(prefix='appetizer-test-')
         self.data_home = os.path.join(self.sandbox, 'data')
         self.config_home = os.path.join(self.sandbox, 'config')
         self.state_home = os.path.join(self.sandbox, 'state')
@@ -91,9 +91,9 @@ class FakeXDGTestCase(unittest.TestCase):
     @property
     def plugin_jobs_dir(self) -> str:
         """The plugin's job-document directory inside the sandbox
-        ($XDG_STATE_HOME/io.github.jeffsauer.appimage-bar-widget/jobs)."""
+        ($XDG_STATE_HOME/io.github.jeffsauer.appetizer/jobs)."""
         return os.path.join(self.state_home,
-                            'io.github.jeffsauer.appimage-bar-widget', 'jobs')
+                            'io.github.jeffsauer.appetizer', 'jobs')
 
     @property
     def trash_files(self) -> str:

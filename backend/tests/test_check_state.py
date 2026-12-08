@@ -16,7 +16,7 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase
 
-from omarchy_appimage import cli, net, settings
+from appetizer import cli, net, settings
 
 
 class CliTestCase(FakeXDGTestCase):

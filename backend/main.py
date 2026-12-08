@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# main.py — CLI entry point for the AppImage for Omarchy backend.
+# main.py — CLI entry point for the Appetizer backend.
 #
 # Derived from GearLever (c) mijorus, GPL-3.0.
 #
@@ -17,12 +17,12 @@ sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from omarchy_appimage import extractor          # noqa: E402
-from omarchy_appimage.cli import main           # noqa: E402
+from appetizer import extractor          # noqa: E402
+from appetizer.cli import main           # noqa: E402
 
 
 def configure_logging():
-    level = logging.DEBUG if os.environ.get('OMARCHY_APPIMAGE_DEBUG') \
+    level = logging.DEBUG if os.environ.get('APPETIZER_DEBUG') \
         else logging.WARNING
     logging.basicConfig(
         level=level,

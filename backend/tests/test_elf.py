@@ -11,7 +11,7 @@ from pathlib import Path
 from helpers import (FakeXDGTestCase, NVIM_SQUASHFS_OFFSET, download_fixture,
                      make_elf_with_sections, make_minimal_elf)
 
-from omarchy_appimage import elf
+from appetizer import elf
 
 NVIM_UPD_INFO = ('gh-releases-zsync|neovim|neovim|latest|'
                  'nvim-linux-x86_64.appimage.zsync')
@@ -56,7 +56,7 @@ class ElfSyntheticTests(unittest.TestCase):
 
     def test_magicless_passes_can_install_file(self):
         # the gate behind cli --integrate (provider.can_install_file)
-        from omarchy_appimage.provider import AppImageProvider
+        from appetizer.provider import AppImageProvider
         header = bytearray(make_minimal_elf(e_shoff=0x40, e_shentsize=64,
                                             e_shnum=1))
         header[8:11] = b'\x00\x00\x00'

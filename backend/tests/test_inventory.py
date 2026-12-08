@@ -13,7 +13,7 @@ from unittest import mock
 from helpers import FakeXDGTestCase
 from test_procs import FakeProbe
 
-from omarchy_appimage import cli, procs
+from appetizer import cli, procs
 
 
 class CountingProbe(FakeProbe):

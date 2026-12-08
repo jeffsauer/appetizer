@@ -3,7 +3,7 @@
   "downloaded_bytes": 0,
   "error": null,
   "heartbeat": 1792500481.4961817,
-  "message": "/tmp/omarchy-appimage-test-1wajqt1b/home/AppImages/fakeapp.appimage was skipped because the application is running; use --force to override",
+  "message": "/tmp/appetizer-test-1wajqt1b/home/AppImages/fakeapp.appimage was skipped because the application is running; use --force to override",
   "new_version": null,
   "phase": "done",
   "pid": 3432883,

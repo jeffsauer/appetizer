@@ -20,9 +20,9 @@ from helpers import FakeXDGTestCase
 from test_icon import build_png, chunk_types
 from test_procs import FakeProbe
 
-from omarchy_appimage import cli, icon, janitor, procs, utils
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.provider import AppImageListElement, InstalledStatus
+from appetizer import cli, icon, janitor, procs, utils
+from appetizer.ini_config import Config
+from appetizer.provider import AppImageListElement, InstalledStatus
 
 
 class RuntimeBlockCliTests(InProcessCliMixin, FakeXDGTestCase):
@@ -197,7 +197,7 @@ X-AppImage-Version=1.0
 class LaunchArgvCliTests(FakeXDGTestCase):
     """`launch_argv` (ticket #32): the listing hands the panel its launch
     command — the argv Quickshell.execDetached spawns — built by the ONE
-    launch builder (omarchy_appimage.launch) instead of the QML. Additive
+    launch builder (appetizer.launch) instead of the QML. Additive
     key on the app object; schema_version stays 1."""
 
     def _install_with_exec(self, args: str) -> str:
@@ -302,7 +302,7 @@ class StaleRecordCliTests(FakeXDGTestCase):
         return appimage, icon, missing_desktop
 
     def _apps_ini(self) -> str:
-        path = os.path.join(self.config_home, 'io.github.jeffsauer.appimage-bar-widget',
+        path = os.path.join(self.config_home, 'io.github.jeffsauer.appetizer',
                             'apps.ini')
         if not os.path.isfile(path):
             return ''

@@ -26,7 +26,7 @@ from helpers import FakeXDGTestCase
 from cli_support import InProcessCliMixin
 from test_icon import build_png, chunk_types
 
-from omarchy_appimage import cli, extractor, icon, janitor, jobs
+from appetizer import cli, extractor, icon, janitor, jobs
 
 WINDOW = janitor.JOB_ACK_WINDOW_SECONDS
 GRACE = janitor.UPDATE_TEMP_GRACE_SECONDS

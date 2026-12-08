@@ -20,11 +20,11 @@ from helpers import (FakeXDGTestCase, FixtureHTTPServer, download_fixture,
                      make_minimal_elf)
 from cli_support import InProcessCliMixin
 
-from omarchy_appimage import (cli, constants, extractor, launch, net,
+from appetizer import (cli, constants, extractor, launch, net,
                               updaters, utils)
-from omarchy_appimage import settings as appimage_settings
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.provider_types import AppImageUpdateLogic, InternalError
+from appetizer import settings as appimage_settings
+from appetizer.ini_config import Config
+from appetizer.provider_types import AppImageUpdateLogic, InternalError
 
 
 class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
@@ -438,7 +438,7 @@ class FixtureCliTests(FakeXDGTestCase):
         # the desktop-menu version suffix is opt-in: enabled, the menu
         # entry's Name carries the release and the listing agrees
         config_dir = os.path.join(self.config_home,
-                                  'io.github.jeffsauer.appimage-bar-widget')
+                                  'io.github.jeffsauer.appetizer')
         os.makedirs(config_dir, exist_ok=True)
         with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
             json.dump({'include_version_in_menu': True}, f)
@@ -614,7 +614,7 @@ Terminal=false
 ''')
         if icon_present:
             os.makedirs(os.path.dirname(icon), exist_ok=True)
-            from omarchy_appimage.extractor import read_icon_in_place
+            from appetizer.extractor import read_icon_in_place
             data = read_icon_in_place(self.fixture)
             Path(icon).write_bytes(data)
         return appimage, desktop, icon

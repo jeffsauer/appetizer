@@ -17,9 +17,9 @@ from unittest import mock
 from cli_support import InProcessCliMixin
 from helpers import (FakeXDGTestCase, download_fixture)
 
-from omarchy_appimage import cli, net
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.provider import AppImageListElement, InstalledStatus
+from appetizer import cli, net
+from appetizer.ini_config import Config
+from appetizer.provider import AppImageListElement, InstalledStatus
 
 
 def _last_json(out: str) -> dict:
@@ -207,7 +207,7 @@ class UrlIntegrateTests(InProcessCliMixin, FakeXDGTestCase):
         # being listed with no version at all. The menu suffix is opt-in,
         # so the test opts in.
         config_dir = os.path.join(self.config_home,
-                                  'io.github.jeffsauer.appimage-bar-widget')
+                                  'io.github.jeffsauer.appetizer')
         os.makedirs(config_dir, exist_ok=True)
         with open(os.path.join(config_dir, 'settings.json'), 'w') as f:
             json.dump({'include_version_in_menu': True}, f)
@@ -554,7 +554,7 @@ class IntegrateProgressTests(InProcessCliMixin, FakeXDGTestCase):
         # runner reports the OperationError on stderr with exit 1; under
         # the real main() the error document is printed last, so the
         # progress lines must never corrupt the stream
-        from omarchy_appimage.updaters import UpdateError
+        from appetizer.updaters import UpdateError
 
         def drive(cb):
             cb(len(self.body), len(self.body))

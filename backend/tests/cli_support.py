@@ -10,7 +10,7 @@
 import io
 from contextlib import redirect_stderr, redirect_stdout
 
-from omarchy_appimage import cli
+from appetizer import cli
 
 
 class InProcessCliMixin:

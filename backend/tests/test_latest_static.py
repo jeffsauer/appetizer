@@ -14,9 +14,9 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase, FixtureHTTPServer
 
-from omarchy_appimage import cli, net
-from omarchy_appimage.ini_config import Config
-from omarchy_appimage.updaters import (LatestStaticUpdater, UpdateManagerChecker,
+from appetizer import cli, net
+from appetizer.ini_config import Config
+from appetizer.updaters import (LatestStaticUpdater, UpdateManagerChecker,
                                       UpdateError)
 
 

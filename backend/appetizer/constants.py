@@ -6,8 +6,8 @@
 
 import os
 
-APP_ID = 'io.github.jeffsauer.appimage-bar-widget'
-APP_NAME = 'AppImage Bar Widget'
+APP_ID = 'io.github.jeffsauer.appetizer'
+APP_NAME = 'Appetizer'
 
 # A deliberate local default: Omarchy's app folder. GearLever defaults
 # to ~/AppImages; this plugin prefers ~/Applications so AppImages live
