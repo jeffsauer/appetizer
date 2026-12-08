@@ -22,6 +22,8 @@ from appetizer.desktop_entry import DesktopEntry
 from appetizer.provider import AppImageListElement, InstalledStatus
 from appetizer.ini_config import Config
 from appetizer import jobs
+from appetizer import launch
+from appetizer.constants import backend_dir
 
 
 class VerifyMenuCliTests(FakeXDGTestCase):
@@ -1183,6 +1185,372 @@ Terminal=false
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'skipped-update')
         self.assertEqual(Path(desktop).read_bytes(), desktop_bytes_before)
+
+
+class CleanMenuEntriesTests(FakeXDGTestCase):
+    """The entry-point re-point phase of --clean-menu.
+
+    A plugin-owned entry whose Exec names a stale plugin backend (the
+    plugin was renamed or moved after the entry was written) is rebuilt
+    from the current backend through the ONE launch builder, keeping the
+    entry's own env variables, arguments and image path; any [Desktop
+    Action] Exec that parses as a stale entry point is re-pointed the
+    same way (no env prefix), and every other key is preserved byte for
+    byte. Healthy entries come out untouched; legacy raw-image Execs
+    are never re-pointed. Entries the scan is removing, a live update
+    job owns, or whose ownership cannot be proven are left entirely
+    alone.
+    """
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.applications_dir, exist_ok=True)
+
+    # helpers ------------------------------------------------------------
+
+    def _appimage(self, name='fakeapp.appimage'):
+        path = os.path.join(self.managed_dir, name)
+        os.makedirs(self.managed_dir, exist_ok=True)
+        if not os.path.isfile(path):
+            Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        return path
+
+    def _stale_backend_dir(self):
+        return os.path.join(self.sandbox, 'stale-backend')
+
+    def _entry_point_entry(self, desktop_name='fakeapp', app_name='Fake App',
+                          stale_dir=None, args=None, env_variables=None,
+                          actions=None, other_keys=None, record=True):
+        """Write a recorded entry whose Exec points at a stale backend.
+
+        `actions` is a list of (action_id, exec_text) pairs; `other_keys`
+        is a list of (key, value) lines written into the main section.
+        Returns (appimage, desktop)."""
+        stale_dir = stale_dir or self._stale_backend_dir()
+        appimage = self._appimage(desktop_name + '.appimage')
+        env_variables = ([launch.DESKTOPINTEGRATION_ENV]
+                         if env_variables is None else env_variables)
+        exec_text = launch.entry_point_exec_text(
+            stale_dir, appimage, args or [], env_variables=env_variables)
+        desktop = os.path.join(self.applications_dir,
+                               desktop_name + '.desktop')
+        icon = os.path.join(self.managed_dir, '.icons', desktop_name + '.png')
+        os.makedirs(os.path.dirname(icon), exist_ok=True)
+        Path(icon).write_bytes(build_png())
+        lines = ['[Desktop Entry]',
+                 f'Name={app_name}',
+                 f'Exec={exec_text}',
+                 f'TryExec={appimage}',
+                 f'Icon={icon}',
+                 'Type=Application',
+                 'Terminal=false',
+                 'X-AppImage-Version=1.0']
+        for key, value in (other_keys or []):
+            lines.append(f'{key}={value}')
+        for action_id, action_exec in (actions or []):
+            lines.append(f'[Desktop Action {action_id}]')
+            lines.append(f'Exec={action_exec}')
+        Path(desktop).write_text('\n'.join(lines) + '\n')
+        if record:
+            el = AppImageListElement(name=app_name, description='',
+                                     provider='AppImage',
+                                     installed_status=InstalledStatus.INSTALLED,
+                                     file_path=appimage,
+                                     desktop_file_path=desktop)
+            Config.set_app_config(el, {
+                'appimage_path': appimage,
+                'desktop_file_path': desktop,
+                'icon_path': icon,
+                'default_exec_arguments': '',
+            })
+        return appimage, desktop
+
+    def _current_backend_entry(self, desktop_name='fakeapp', app_name='Fake App',
+                               args=None, env_variables=None, actions=None,
+                               other_keys=None, record=True):
+        """Write a recorded entry whose Exec points at the CURRENT backend."""
+        appimage = self._appimage(desktop_name + '.appimage')
+        env_variables = ([launch.DESKTOPINTEGRATION_ENV]
+                         if env_variables is None else env_variables)
+        exec_text = launch.entry_point_exec_text(
+            backend_dir(), appimage, args or [], env_variables=env_variables)
+        desktop = os.path.join(self.applications_dir,
+                               desktop_name + '.desktop')
+        icon = os.path.join(self.managed_dir, '.icons', desktop_name + '.png')
+        os.makedirs(os.path.dirname(icon), exist_ok=True)
+        Path(icon).write_bytes(build_png())
+        lines = ['[Desktop Entry]',
+                 f'Name={app_name}',
+                 f'Exec={exec_text}',
+                 f'TryExec={appimage}',
+                 f'Icon={icon}',
+                 'Type=Application',
+                 'Terminal=false',
+                 'X-AppImage-Version=1.0']
+        for key, value in (other_keys or []):
+            lines.append(f'{key}={value}')
+        for action_id, action_exec in (actions or []):
+            lines.append(f'[Desktop Action {action_id}]')
+            lines.append(f'Exec={action_exec}')
+        Path(desktop).write_text('\n'.join(lines) + '\n')
+        if record:
+            el = AppImageListElement(name=app_name, description='',
+                                     provider='AppImage',
+                                     installed_status=InstalledStatus.INSTALLED,
+                                     file_path=appimage,
+                                     desktop_file_path=desktop)
+            Config.set_app_config(el, {
+                'appimage_path': appimage,
+                'desktop_file_path': desktop,
+                'icon_path': icon,
+                'default_exec_arguments': '',
+            })
+        return appimage, desktop
+
+    def _verdict_for(self, doc, stem):
+        for v in doc['entries']:
+            if v['stem'] == stem:
+                return v
+        self.fail(f'no entry verdict for {stem}')
+
+    def _record(self):
+        records = [rec for _section, rec in Config.iter_app_records()]
+        self.assertEqual(len(records), 1)
+        return records[0]
+
+    def _desktop_exec(self, path):
+        return DesktopEntry(path=path).Exec
+
+    # stale recorded entry is re-pointed --------------------------------
+
+    def test_stale_recorded_entry_is_repointed(self):
+        appimage, desktop = self._entry_point_entry()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc['result'], 'cleaned')
+        self.assertIn('Re-pointed 1 menu entry at the current plugin backend',
+                      doc['message'])
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'repaired')
+        new_exec = launch.entry_point_exec_text(
+            backend_dir(), appimage, [],
+            env_variables=[launch.DESKTOPINTEGRATION_ENV])
+        self.assertEqual(self._desktop_exec(desktop), new_exec)
+        self.assertEqual(self._record()['launch_backend_dir'], backend_dir())
+        # everything but Exec is preserved
+        entry = DesktopEntry(path=desktop)
+        self.assertEqual(entry.getName(), 'Fake App')
+        self.assertEqual(entry.get('X-AppImage-Version'), '1.0')
+        self.assertEqual(entry.getTryExec(), appimage)
+
+    def test_stale_entry_preserves_env_variables_and_arguments(self):
+        appimage, desktop = self._entry_point_entry(
+            args=['--foo', '--bar'],
+            env_variables=['DESKTOPINTEGRATION=1', 'LIBGL_ALWAYS_SOFTWARE=1'])
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'repaired')
+        new_exec = launch.entry_point_exec_text(
+            backend_dir(), appimage, ['--foo', '--bar'],
+            env_variables=['DESKTOPINTEGRATION=1', 'LIBGL_ALWAYS_SOFTWARE=1'])
+        self.assertEqual(self._desktop_exec(desktop), new_exec)
+
+    def test_stale_entry_keeps_other_keys(self):
+        appimage, desktop = self._entry_point_entry(
+            other_keys=[('Comment', 'A hand-written line'),
+                        ('MimeType', 'application/vnd.fake')])
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        entry = DesktopEntry(path=desktop)
+        self.assertEqual(entry.get('Comment'), 'A hand-written line')
+        self.assertEqual(entry.get('MimeType'), 'application/vnd.fake')
+
+    def test_stale_entry_rewrites_tracked_desktop_actions(self):
+        # A stale [Desktop Action] Exec parses back through the shared
+        # token walk; it is rebuilt with no env prefix (the install path
+        # writes actions that way).
+        stale = self._stale_backend_dir()
+        appimage = self._appimage('fakeapp.appimage')
+        action_exec = launch.entry_point_exec_text(
+            stale, appimage, ['--quit'], env_variables=['DESKTOPINTEGRATION=1'])
+        appimage, desktop = self._entry_point_entry(
+            actions=[('Play', action_exec)])
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'repaired')
+        actions = DesktopEntry(path=desktop).Actions
+        self.assertIn('Play', actions)
+        new_action_exec = actions['Play'].Exec
+        self.assertNotIn(stale, new_action_exec)
+        self.assertNotIn('DESKTOPINTEGRATION', new_action_exec)
+        parsed = launch.parse_entry_point_exec(new_action_exec)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed['image_path'], appimage)
+        self.assertEqual(parsed['arguments'], ['--quit'])
+        self.assertEqual(parsed['env_variables'], [])
+        self.assertEqual(launch.entry_point_script_dir(new_action_exec),
+                         backend_dir())
+
+    def test_stale_entry_action_without_env_prefix_is_rewritten(self):
+        # The install path writes action Execs with NO env prefix; a
+        # stale action written that way must be rebuilt identically.
+        stale = self._stale_backend_dir()
+        action_exec = launch.entry_point_exec_text(
+            stale, self._appimage('fakeapp.appimage'), [],
+            env_variables=[])
+        appimage, desktop = self._entry_point_entry(
+            actions=[('Run', action_exec)])
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        actions = DesktopEntry(path=desktop).Actions
+        new_exec = actions['Run'].Exec
+        self.assertNotIn(stale, new_exec)
+        self.assertFalse(new_exec.startswith('env '))
+        parsed = launch.parse_entry_point_exec(new_exec)
+        self.assertEqual(parsed['image_path'], appimage)
+        self.assertEqual(parsed['env_variables'], [])
+
+    def test_legacy_raw_action_exec_is_left_alone(self):
+        # A raw action Exec (e.g. Exec=alacritty) is not an entry point
+        # and is never re-pointed.
+        stale = self._stale_backend_dir()
+        appimage, desktop = self._entry_point_entry(
+            actions=[('Play', 'steam --play fakeapp')])
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        actions = DesktopEntry(path=desktop).Actions
+        self.assertEqual(actions['Play'].Exec, 'steam --play fakeapp')
+
+    def test_stale_unrecorded_in_folder_entry_is_repointed(self):
+        # No apps.ini record, but the AppImage is inside the managed
+        # folder: still plugin-owned, still re-pointed.
+        appimage, desktop = self._entry_point_entry(record=False)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'repaired')
+        self.assertEqual(self._desktop_exec(desktop),
+                         launch.entry_point_exec_text(
+                             backend_dir(), appimage, [],
+                             env_variables=[launch.DESKTOPINTEGRATION_ENV]))
+
+    # current entry is left alone ------------------------------------------
+
+    def test_current_entry_is_untouched(self):
+        appimage, desktop = self._current_backend_entry()
+        before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(Path(desktop).read_bytes(), before)
+
+    def test_current_entry_with_current_action_exec_is_untouched(self):
+        # The action points at the current backend with NO stale dir:
+        # even if its env prefix differs, a current-dir action is left
+        # alone (the main Exec rebuild is what the fix does).
+        current_action_exec = launch.entry_point_exec_text(
+            backend_dir(), self._appimage('fakeapp.appimage'), [],
+            env_variables=['DESKTOPINTEGRATION=1'])
+        appimage, desktop = self._current_backend_entry(
+            actions=[('Play', current_action_exec)])
+        before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(Path(desktop).read_bytes(), before)
+
+    # exclusions ------------------------------------------------------------
+
+    def test_legacy_raw_image_entry_is_left_alone(self):
+        # The pre-integration shape: no entry point at all. Never re-pointed.
+        appimage = self._appimage()
+        icon = os.path.join(self.managed_dir, '.icons', 'fakeapp.png')
+        os.makedirs(os.path.dirname(icon), exist_ok=True)
+        Path(icon).write_bytes(build_png())
+        desktop = os.path.join(self.applications_dir, 'fakeapp.desktop')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name=Fake App
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={icon}
+Type=Application
+Terminal=false
+X-AppImage-Version=1.0
+''')
+        before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'present')
+        self.assertEqual(Path(desktop).read_bytes(), before)
+
+    def test_entry_removed_this_run_is_skipped_in_entry_phase(self):
+        # Stale entry removed this run: never re-pointed, just reported.
+        desktop = os.path.join(self.applications_dir, 'stale.desktop')
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        Path(desktop).write_text(f'''[Desktop Entry]
+Name=Stale App
+Exec=env DESKTOPINTEGRATION=1 {appimage}
+TryExec={appimage}
+Icon={os.path.join(self.managed_dir, ".icons", "stale.png")}
+Type=Application
+Terminal=false
+''')
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertFalse(os.path.exists(desktop))
+        verdict = self._verdict_for(doc, 'stale')
+        self.assertEqual(verdict['verdict'], 'skipped-removed')
+
+    def test_entry_owned_by_live_update_is_skipped(self):
+        appimage, desktop = self._entry_point_entry()
+        doc_job = {
+            'schema_version': jobs.JOB_SCHEMA_VERSION,
+            'desktop_id': 'fakeapp.desktop',
+            'phase': 'downloading',
+            'pid': os.getpid(),
+            'heartbeat': time.time(),
+        }
+        jobs.write_job('fakeapp.desktop', doc_job)
+        before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'fakeapp')
+        self.assertEqual(verdict['verdict'], 'skipped-update')
+        self.assertTrue(os.path.isfile(desktop))
+        self.assertEqual(Path(desktop).read_bytes(), before)
+
+    def test_entry_with_unprovable_ownership_is_skipped_user(self):
+        # A plugin-flavored entry with no target and no record: ownership
+        # cannot be proven.
+        desktop = os.path.join(self.applications_dir, 'marker.desktop')
+        Path(desktop).write_text('''[Desktop Entry]
+Name=Marker App
+Exec=/usr/bin/marker
+X-AppImage-Name=Marker App
+Type=Application
+Terminal=false
+''')
+        before = Path(desktop).read_bytes()
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        doc = json.loads(proc.stdout)
+        verdict = self._verdict_for(doc, 'marker')
+        self.assertEqual(verdict['verdict'], 'skipped-user')
+        self.assertEqual(Path(desktop).read_bytes(), before)
 
 
 class RefreshMenuNamesTests(FakeXDGTestCase):

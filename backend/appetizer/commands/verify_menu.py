@@ -34,7 +34,7 @@ import stat
 import sys
 import types
 
-from .. import constants, jobs, settings, trash, extractor, janitor, icon
+from .. import constants, jobs, settings, trash, extractor, janitor, icon, launch
 from ..desktop_entry import DesktopEntry
 from ..ini_config import Config
 from ..install_writes import _atomic_write_bytes
@@ -928,6 +928,198 @@ def icon_errors(verdicts):
             and v.get('error')]
 
 
+# ---- entry-point repair ──────────────────────────────────────────────
+#
+# The cleanup's third verification phase: every AppImage-derived entry
+# whose Exec points at a stale plugin backend — renamed to
+# io.github.jeffsauer.appetizer, or moved by a plugin update after the
+# entries were written — is re-pointed at the CURRENT backend, through
+# the ONE launch builder, with the entry's own env variables, arguments
+# and image path kept verbatim. [Desktop Action] Execs that parse are
+# re-pointed the same way, no env prefix, exactly as the install path
+# writes actions.
+#
+# The same discipline as the icon phase: AppImage-derived entries only,
+# entries being removed this run are skipped-removed, entries a live
+# update job owns are skipped-update, entries whose ownership cannot be
+# proven are skipped-user. Only the Exec lines (main and actions) are
+# rewritten — the entry's other keys (Name, Icon, MimeType, TryExec,
+# X-AppImage-Name, ...) and the AppImage itself are never touched.
+#
+# Entries recorded in apps.ini get their launch_backend_dir kept
+# truthful — the same key the listing reads — so the next listing does
+# not rewrite a healthy entry. A recordless entry has nothing to
+# persist.
+
+
+def _plan_one_entry(entry, removed_paths, current_dir):
+    """The verdict and the planned re-point for one entry — never writes.
+
+    Entries the caller is removing are skipped-removed; entries a live
+    update job owns are skipped-update; entries whose ownership cannot
+    be proven are skipped-user. A non-entry-point Exec (a legacy
+    raw-image Exec) is never re-pointed — it names no backend at all —
+    and is reported present. Never raises for an entry; the caller
+    wraps the call so a corrupt entry becomes a reported verdict."""
+    path = entry['path']
+    name = entry['name'] or os.path.basename(path)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    record = _record_for_entry(path)
+
+    verdict = {'desktop_file_path': path, 'name': name, 'stem': stem,
+               'backend_dir': '', 'verdict': 'present', 'error': ''}
+
+    if not stem:
+        verdict['verdict'] = 'skipped-user'
+        verdict['error'] = 'no desktop id'
+        return verdict, None
+
+    if path in removed_paths:
+        verdict['verdict'] = 'skipped-removed'
+        return verdict, None
+
+    refusal = _entry_job_refusal(entry)
+    if refusal:
+        verdict['verdict'] = 'skipped-update'
+        verdict['error'] = refusal
+        return verdict, None
+
+    if not _is_plugin_owned(entry, record):
+        verdict['verdict'] = 'skipped-user'
+        return verdict, None
+
+    try:
+        entry_lines = DesktopEntry(path=path)
+    except Exception as e:
+        verdict['verdict'] = 'error'
+        verdict['error'] = f'could not read the .desktop entry: {e}'
+        return verdict, None
+
+    current_exec = entry_lines.Exec or ''
+    parsed = launch.parse_entry_point_exec(current_exec)
+    if parsed is None:
+        # A legacy raw-image Exec (or a hand-written Exec) names no
+        # backend script: there is nothing to re-point. The listing
+        # leaves these alone for the same reason.
+        return verdict, None
+
+    script_dir = launch.entry_point_script_dir(current_exec)
+    if script_dir == current_dir and os.path.isfile(
+            launch.entry_point_script(current_dir)):
+        verdict['backend_dir'] = script_dir
+        return verdict, None
+
+    image_path = parsed['image_path']
+    arguments = parsed['arguments']
+    env_variables = parsed['env_variables']
+    new_exec = launch.entry_point_exec_text(
+        current_dir, image_path, arguments, env_variables=list(env_variables))
+
+    action_execs = {}
+    for action_id, action in entry_lines.Actions.items():
+        a_exec = action.Exec or ''
+        if not a_exec:
+            continue
+        a_parsed = launch.parse_entry_point_exec(a_exec)
+        if a_parsed is None:
+            # Raw or hand-written action Exec: never the entry point.
+            continue
+        if launch.entry_point_script_dir(a_exec) == current_dir:
+            continue
+        action_execs[action_id] = launch.entry_point_exec_text(
+            current_dir, a_parsed['image_path'], a_parsed['arguments'],
+            env_variables=[])
+
+    if current_exec == new_exec and not action_execs:
+        verdict['backend_dir'] = script_dir
+        return verdict, None
+
+    verdict['verdict'] = 'repaired'
+    verdict['backend_dir'] = current_dir
+    return verdict, {'kind': 'repoint',
+                     'new_exec': new_exec,
+                     'action_execs': action_execs,
+                     'from_backend_dir': script_dir,
+                     'record_backend_dir': current_dir}
+
+
+def _plan_entry_repairs(entries, removed_paths, current_dir=None):
+    """Decide what every entry needs entry-point-wise — writes nothing
+    itself.
+
+    Returns (verdicts, actions): one verdict and one planned change per
+    input entry. Entries the caller is removing are skipped-removed;
+    entries a live update job owns are skipped-update; entries whose
+    ownership cannot be proven are skipped-user. Never raises."""
+    current_dir = current_dir or constants.backend_dir()
+    verdicts = []
+    actions = []
+    for entry in entries:
+        try:
+            verdict, action = _plan_one_entry(entry, removed_paths,
+                                              current_dir)
+        except Exception as e:
+            # A single entry that cannot be planned is a reported
+            # verdict, never a crash: the rest must still be verified.
+            path = ''
+            name = ''
+            stem = ''
+            if isinstance(entry, dict):
+                path = entry.get('path') or ''
+                name = entry.get('name') or ''
+                stem = os.path.splitext(os.path.basename(path))[0] if path else ''
+            verdict = {'desktop_file_path': path,
+                       'name': name or os.path.basename(path),
+                       'stem': stem, 'backend_dir': '',
+                       'verdict': 'error', 'error': str(e)}
+            action = None
+        verdicts.append(verdict)
+        actions.append(action)
+    return verdicts, actions
+
+
+def _apply_entry_repair(path, record, action):
+    """Execute one planned re-point. Returns an error string or ''.
+
+    The main Exec is rewritten when it differs from the wanted text,
+    and each [Desktop Action] whose Exec parses as a stale entry point
+    is rewritten the same way (no env prefix) — every other key is
+    preserved via a DesktopEntry round-trip. The record's
+    launch_backend_dir is kept truthful (the same key and semantics as
+    _repair_entry_point_dir), only when a record exists. Best-effort;
+    never raises."""
+    try:
+        entry = DesktopEntry(path=path)
+        changed = False
+        if (entry.Exec or '') != action['new_exec']:
+            entry.Exec = action['new_exec']
+            changed = True
+        actions = entry.Actions
+        for action_id, new_exec in action['action_execs'].items():
+            action_obj = actions.get(action_id)
+            if action_obj is not None and (action_obj.Exec or '') != new_exec:
+                action_obj.Exec = new_exec
+                changed = True
+        if changed:
+            entry.write_file(path)
+
+        if record:
+            current_dir = action['record_backend_dir']
+            if (record.get('launch_backend_dir') or '') != current_dir:
+                updated = dict(record)
+                updated['launch_backend_dir'] = current_dir
+                appimage_path = (record.get('appimage_path')
+                                 or record.get('file_path') or '')
+                pseudo = types.SimpleNamespace(
+                    file_path=appimage_path,
+                    name=record.get('name') or '')
+                Config.set_app_config(pseudo, updated)
+        return ''
+    except Exception as e:
+        logging.warning('entry-point repair failed for %s: %s', path, e)
+        return str(e)
+
+
 def cmd_verify_menu_entries(args):
     """--verify-menu-entries [--json] — the pure scan verb.
 
@@ -1109,7 +1301,8 @@ def _update_owned_paths(skipped, icon_verdicts):
     return paths
 
 
-def _cleanup_message(removed_count, skipped, icon_verdicts):
+def _cleanup_message(removed_count, skipped, icon_verdicts,
+                     entry_verdicts=None):
     """The one-line outcome: what changed, and what the scan skipped."""
     parts = []
     if removed_count:
@@ -1129,11 +1322,23 @@ def _cleanup_message(removed_count, skipped, icon_verdicts):
     if no_icon:
         parts.append(f'{no_icon} app{"s" if no_icon != 1 else ""} ship'
                      f'{"s" if no_icon == 1 else ""} no icon.')
+    if entry_verdicts:
+        re_pointed = sum(1 for v in entry_verdicts
+                         if v.get('verdict') == 'repaired')
+        if re_pointed:
+            parts.append(f'Re-pointed {re_pointed} menu entr'
+                         f'{"y" if re_pointed == 1 else "ies"} at the current '
+                         'plugin backend.')
     update_paths = _update_owned_paths(skipped, icon_verdicts)
     if update_paths:
         n = len(update_paths)
         parts.append(f'Skipped {n} menu entr{"y" if n == 1 else "ies"} — '
                      'owned by a running update.')
+    entry_errors = sum(1 for v in (entry_verdicts or [])
+                       if v.get('verdict') == 'error')
+    if entry_errors:
+        parts.append(f'{entry_errors} menu entr'
+                     f'{"y" if entry_errors == 1 else "ies"} could not be re-pointed.')
     if parts:
         return ' '.join(parts)
     return 'Nothing to clean.'
@@ -1142,13 +1347,20 @@ def _cleanup_message(removed_count, skipped, icon_verdicts):
 def cmd_clean_menu(args):
     """--clean-menu [--yes|--json] [--delete]
 
-    Deletes stale, duplicate and out-of-folder AppImage menu entries, and
-    verifies every plugin-owned entry still has its icon. An icon the
-    display gate proves is kept (or its .desktop entry is re-pointed at
-    it); a missing or refused icon is restored byte-for-byte from the
-    AppImage — written back atomically, the .desktop Icon rewritten to
-    point at it, apps.ini's icon_path updated. Anything whose AppImage
-    lives inside the managed folder is plugin-owned, whether it was
+    Deletes stale, duplicate and out-of-folder AppImage menu entries,
+    verifies every plugin-owned entry still has its icon, and re-points
+    every plugin-owned entry whose Exec points at a stale plugin backend
+    at the current one. An icon the display gate proves is kept (or its
+    .desktop entry is re-pointed at it); a missing or refused icon is
+    restored byte-for-byte from the AppImage — written back atomically,
+    the .desktop Icon rewritten to point at it, apps.ini's icon_path
+    updated. An entry whose Exec names a stale backend directory (the
+    plugin was renamed or moved after the entry was written) is rebuilt
+    from the current backend through the ONE launch builder, keeping the
+    entry's own env variables, arguments and image path, and any [Desktop
+    Action] Exec that parses is re-pointed the same way (no env prefix).
+    apps.ini's launch_backend_dir is kept truthful for recorded entries.
+    Anything whose AppImage lives inside the managed folder is plugin-owned, whether it was
     integrated by the plugin or hand-placed; hand-set Icons are left
     entirely alone; entries a live update job owns are skipped, reported,
     never fatal.
@@ -1169,6 +1381,12 @@ def cmd_clean_menu(args):
     (an apps.ini record, or an AppImage in the managed folder) also loses
     its .icons/ icon, and its apps.ini record when one exists; --delete
     removes permanently instead of trashes.
+
+    The additive `entries` key carries one re-point verdict per scanned
+    entry (the same discipline as the `icons` list: AppImage-derived
+    entries only, skipped-removed / skipped-update / skipped-user for
+    the exclusions, repaired / present for the two outcomes, error on a
+    failed re-point).
 
     --json requires --yes (no interactive prompts). No positional
     arguments are accepted."""
@@ -1244,8 +1462,13 @@ def cmd_clean_menu(args):
     planned_icon_changes = [(v, a) for v, a in zip(icon_verdicts, icon_actions)
                             if a and a['kind'] != 'record']
 
+    # ---- plan entry-point repair (writes nothing itself) ------------------
+    entry_verdicts, entry_actions = _plan_entry_repairs(entries, removed_paths)
+    planned_entry_changes = [(v, a) for v, a in zip(entry_verdicts, entry_actions)
+                             if a]
+
     # ---- nothing to clean --------------------------------------------------
-    if not to_remove and not planned_icon_changes:
+    if not to_remove and not planned_icon_changes and not planned_entry_changes:
         # Only record-bookkeeping actions remain: apply them silently —
         # apps.ini is kept truthful even though nothing user-facing
         # changes. Silent: no message, no JSON noise.
@@ -1257,7 +1480,7 @@ def cmd_clean_menu(args):
             _apply_icon_action(verdict['desktop_file_path'], record, action)
         update_paths = _update_owned_paths(skipped, icon_verdicts)
         result = 'skipped' if update_paths else 'nothing'
-        message = _cleanup_message(0, skipped, icon_verdicts)
+        message = _cleanup_message(0, skipped, icon_verdicts, entry_verdicts)
         doc = {
             'schema_version': constants.JSON_SCHEMA_VERSION,
             'result': result,
@@ -1267,6 +1490,7 @@ def cmd_clean_menu(args):
             'skipped': skipped,
             'failed': [],
             'icons': icon_verdicts,
+            'entries': entry_verdicts,
         }
         _add_fresh_scan(doc)
         if json_output:
@@ -1275,6 +1499,7 @@ def cmd_clean_menu(args):
             print(message)
             _print_icon_errors(icon_verdicts)
             _print_icon_skips(icon_verdicts)
+            _print_entry_errors(entry_verdicts)
             _print_skipped(skipped)
         return EXIT_OK
 
@@ -1289,21 +1514,28 @@ def cmd_clean_menu(args):
             for v, action in planned_icon_changes:
                 verb = 'Restore' if action['kind'] == 'restore' else 'Re-point'
                 print(f'  {v["name"]}  ({verb})')
+        if planned_entry_changes:
+            print('Menu entries to re-point at the current plugin backend:')
+            for v, _action in planned_entry_changes:
+                print(f'  {v["name"]}')
         if kept:
             print(f'Kept: {len(kept)} duplicate group keeper'
                   f'{"s" if len(kept) != 1 else ""} '
                   f'(live entries in the managed folder are kept)')
         if skipped:
             print(f'Skipped: {len(skipped)} — owned by a running update')
-        if to_remove and planned_icon_changes:
-            q = (f'Remove {len(to_remove)} menu entr{"y" if len(to_remove) == 1 else "ies"} '
-                 f'and fix {len(planned_icon_changes)} icon'
-                 f'{"s" if len(planned_icon_changes) != 1 else ""}?')
-        elif to_remove:
-            q = f'Remove {len(to_remove)} menu entr{"y" if len(to_remove) == 1 else "ies"}?'
-        else:
-            q = (f'Fix {len(planned_icon_changes)} icon'
-                 f'{"s" if len(planned_icon_changes) != 1 else ""}?')
+        questions = []
+        if to_remove:
+            questions.append(f'Remove {len(to_remove)} menu entr'
+                             f'{"y" if len(to_remove) == 1 else "ies"}')
+        if planned_icon_changes:
+            questions.append(f'fix {len(planned_icon_changes)} icon'
+                             f'{"s" if len(planned_icon_changes) != 1 else ""}')
+        if planned_entry_changes:
+            questions.append(f're-point {len(planned_entry_changes)} menu entr'
+                             f'{"y" if len(planned_entry_changes) == 1 else "ies"} '
+                             'at the current plugin backend')
+        q = ' and '.join(questions) + '?'
         if force_delete and to_remove:
             q += ' This action is irreversible'
         ans = _ask(f'{q} (y/N)', ['y', 'Y', 'n', 'N'])
@@ -1344,13 +1576,26 @@ def cmd_clean_menu(args):
             verdict['verdict'] = 'error'
             verdict['error'] = err
 
+    # ---- apply entry-point repair ──────────────────────────────────────────
+    for i, action in enumerate(entry_actions):
+        if not action:
+            continue
+        verdict = entry_verdicts[i]
+        record = _record_for_entry(verdict['desktop_file_path'])
+        err = _apply_entry_repair(verdict['desktop_file_path'], record, action)
+        if err:
+            verdict['verdict'] = 'error'
+            verdict['error'] = err
+
     n = len(removed)
-    message = _cleanup_message(n, skipped, icon_verdicts)
+    message = _cleanup_message(n, skipped, icon_verdicts, entry_verdicts)
     icons_applied = sum(1 for v, a in zip(icon_verdicts, icon_actions)
                         if a and a['kind'] != 'record'
                         and v['verdict'] != 'error')
+    entries_applied = sum(1 for v, a in zip(entry_verdicts, entry_actions)
+                          if a and v['verdict'] != 'error')
     update_paths = _update_owned_paths(skipped, icon_verdicts)
-    if removed or icons_applied:
+    if removed or icons_applied or entries_applied:
         result = 'cleaned'
     elif update_paths:
         result = 'skipped'
@@ -1366,6 +1611,7 @@ def cmd_clean_menu(args):
         'skipped': skipped,
         'failed': failed,
         'icons': icon_verdicts,
+        'entries': entry_verdicts,
     }
     _add_fresh_scan(doc)
     if force_delete:
@@ -1378,6 +1624,7 @@ def cmd_clean_menu(args):
             print(f'  removed {item["path"]}  ({item["reason"]})')
         _print_icon_errors(icon_verdicts)
         _print_icon_skips(icon_verdicts)
+        _print_entry_errors(entry_verdicts)
         _print_skipped(skipped)
         _print_failed(failed)
     return EXIT_OK
@@ -1393,6 +1640,15 @@ def _print_icon_skips(verdicts):
 
 def _print_icon_errors(verdicts):
     """The error verdicts are worth a line of their own in plain mode."""
+    for v in verdicts or []:
+        if v['verdict'] == 'error' and v.get('error'):
+            print(f'  ! {v["name"]}  — {v["error"]}')
+
+
+def _print_entry_errors(verdicts):
+    """The re-point error verdicts are worth a line of their own in
+    plain mode (a check failure is new information, unlike the skipped
+    verdicts, which the icon phase already reports)."""
     for v in verdicts or []:
         if v['verdict'] == 'error' and v.get('error'):
             print(f'  ! {v["name"]}  — {v["error"]}')

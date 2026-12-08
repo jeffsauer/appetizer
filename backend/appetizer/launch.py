@@ -124,13 +124,11 @@ def entry_point_exec_text(backend_dir, image_path, exec_arguments,
     ])
 
 
-def parse_entry_point_exec(exec_text):
-    """Read back an ``Exec=`` written by ``entry_point_exec_text``.
-
-    Returns ``{'env_variables', 'image_path', 'arguments'}`` or None when
-    the text is not the entry-point shape. The env assignments are
-    recognised between ``env`` and the interpreter only, a bare NAME=value
-    form, never a path."""
+def _entry_point_parts(exec_text):
+    """The parts of an entry-point ``Exec=``, or None when the text is
+    not the entry-point shape. The env assignments are recognised between
+    ``env`` and the interpreter only, a bare NAME=value form, never a
+    path."""
     try:
         tokens = shlex.split(exec_text)
     except ValueError:
@@ -146,8 +144,32 @@ def parse_entry_point_exec(exec_text):
     _python, script, flag, image_path = remaining[:4]
     if flag != EXEC_SCALE_FLAG or not script.endswith(ENTRY_POINT_SCRIPT):
         return None
-    return {'env_variables': env_variables, 'image_path': image_path,
-            'arguments': list(remaining[4:])}
+    return {'env_variables': env_variables, 'script': script,
+            'image_path': image_path, 'arguments': list(remaining[4:])}
+
+
+def parse_entry_point_exec(exec_text):
+    """Read back an ``Exec=`` written by ``entry_point_exec_text``.
+
+    Returns ``{'env_variables', 'image_path', 'arguments'}`` or None when
+    the text is not the entry-point shape."""
+    parts = _entry_point_parts(exec_text)
+    if parts is None:
+        return None
+    return {'env_variables': parts['env_variables'],
+            'image_path': parts['image_path'],
+            'arguments': parts['arguments']}
+
+
+def entry_point_script_dir(exec_text):
+    """The backend directory an entry-point ``Exec=`` names, or '' when
+    the text is not the entry-point shape. The script path is the one
+    thing ``parse_entry_point_exec`` does not keep; callers that must
+    tell a stale directory from a current one use this."""
+    parts = _entry_point_parts(exec_text)
+    if parts is None:
+        return ''
+    return os.path.dirname(parts['script'])
 
 
 def _panel_exec_args(exec_arguments_text):

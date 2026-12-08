@@ -448,9 +448,10 @@ same for `record_deleted`).
 
 ### `--clean-menu [--yes] [--delete] [--json]`
 
-Deletes stale and duplicate AppImage menu entries, and verifies every
-plugin-owned entry still has its icon. No positional arguments are
-accepted — the scan decides what goes.
+Deletes stale and duplicate AppImage menu entries, verifies every
+plugin-owned entry still has its icon, and re-points every plugin-owned
+entry whose Exec references a stale plugin backend at the current one.
+No positional arguments are accepted — the scan decides what goes.
 
 - **Stale**: the entry's resolved `.appimage` target is missing on disk.
   An entry whose target cannot be resolved is never treated as stale —
@@ -540,6 +541,38 @@ correct) is applied silently even when nothing else changed. `.desktop`
 entries are rewritten via a `DesktopEntry` round-trip (every other key
 preserved) and only when the current value differs from the wanted one.
 
+#### Entry-point re-point
+
+Every plugin-owned entry is checked for a stale entry point: an `Exec=`
+that parses as the entry-point shape (the ONE launch builder's output)
+but names a backend directory other than the current one — the plugin was
+renamed or moved after the entry was written, so the entry launches a
+dead backend. The stale `Exec=` is rebuilt from the current backend
+through the same launch builder, keeping the entry's own env variables,
+arguments and image path, and the record's `launch_backend_dir` is kept
+truthful when a record exists.
+
+- A non-entry-point `Exec=` (a legacy raw-image `Exec=`, or a hand-written
+  one) names no backend at all — it is never re-pointed. Verdict `present`.
+- An entry whose Exec already names the current backend and whose backend
+  script exists is left byte-identical. Verdict `present`.
+- Every `[Desktop Action]` `Exec=` that parses as a stale entry point is
+  re-pointed the same way — no env prefix, matching the install path — and
+  is rewritten only when it differs. Raw or hand-written action Execs
+  are left alone.
+- Every other key — main section and actions — is preserved byte for byte
+  via a `DesktopEntry` round-trip.
+- Entries the scan is removing in this run are reported with verdict
+  `skipped-removed` and never touched; entries a live update job owns
+  carry verdict `skipped-update` (the same refusal as removal and icon
+  verification); entries whose ownership cannot be proven (no record and
+  no provable in-folder target) carry `skipped-user`.
+- Entries carrying no `apps.ini` record but whose AppImage is inside the
+  managed folder are plugin-owned (the folder rule) and re-pointed.
+
+Verdicts per entry: `repaired` / `present` / `skipped-removed` /
+`skipped-update` / `skipped-user` / `error`.
+
 `--json` requires `--yes` (no interactive prompts), exit 2 otherwise.
 Without `--yes`, an interactive terminal is offered one confirmation
 listing the to-remove entries, the icons to restore or re-point, the kept
@@ -549,14 +582,15 @@ irreversible"); a declined confirmation exits 0 with `Cancelled.`
 Exit codes:
 
 - `cleaned` — at least one entry was removed and/or at least one icon
-  was restored, re-pointed at a retained icon or re-pointed at the
-  `applications-other` fallback (`removed` lists the per-entry results:
-  `path` / `name` / `kind` / `reason` (`stale`, `duplicate` or
-  `outside-managed-folder`) / `icon_deleted` / `record_deleted`; `icons`
-  lists the per-entry verdicts — see below).
-- `nothing` — nothing was removed and no planned icon change applied
-  (empty `removed`, no `restored`/`linked` verdicts, and no
-  fallback-re-pointed `no-icon-in-appimage` verdict).
+  was restored/re-pointed and/or at least one entry was re-pointed at the
+  current backend (`removed` lists the per-entry results: `path` / `name` /
+  `kind` / `reason` (`stale`, `duplicate` or `outside-managed-folder`) /
+  `icon_deleted` / `record_deleted`; `icons` lists the per-entry verdicts —
+  see below; `entries` lists the entry-point verdicts).
+- `nothing` — nothing was removed and no planned icon change applied and
+  no entry re-pointed (empty `removed`, no `restored`/`linked` verdicts,
+  no fallback-re-pointed `no-icon-in-appimage` verdict, no `repaired`
+  entry verdicts).
 - `skipped` — nothing was removed and no icons changed, but at least one
   entry is owned by a running update (non-empty `skipped` or an icon-phase
   `skipped-update` verdict, empty `removed`).
@@ -567,8 +601,8 @@ Exit codes:
 The JSON document also carries `kept` (the duplicate-group keepers, each
 with `reason: "duplicate-keeper"`), `skipped` (`path` / `name` / `kind` /
 `error`), `failed` (same shape), the additive `duplicates` scan verdict
-(same as every mutation) and the additive `icons` list. A permanent
-removal additionally carries `deleted_permanently: true`.
+(same as every mutation) and the additive `icons` and `entries` lists. A
+permanent removal additionally carries `deleted_permanently: true`.
 
 `icons` is one record per scanned entry (also the user entries, so the
 document is self-contained), each with:
@@ -588,9 +622,26 @@ document is self-contained), each with:
 A failed icon application flips the verdict to `error` in place;
 `error` carries the message.
 
+`entries` is one record per scanned entry (the same discipline as `icons`),
+each with:
+
+- `desktop_file_path` — absolute `.desktop` path.
+- `name` — the entry's display name.
+- `stem` — the `.desktop` basename (the desktop id).
+- `backend_dir` — the backend directory the Exec names after a re-point
+  (the current one), or the stale one it was re-pointed from, or empty.
+- `verdict` — `repaired` / `present` / `skipped-removed` / `skipped-update` /
+  `skipped-user` / `error`.
+- `error` — empty, or the reason (a refusal message, an unreadable entry,
+  a failed re-point, ...).
+
+A failed re-point flips the verdict to `error` in place; `error` carries
+the message.
+
 Plain text (no `--json`): the `cleaned` / `nothing` / `skipped` message,
 then one `removed <path>  (<reason>)` line per removed entry, plus the
-skipped and failed blocks and the icon error/skip lines.
+skipped and failed blocks and the icon error/skip lines and the entry
+error lines.
 
 ### `--refresh-menu-names [--json]`
 
@@ -1285,7 +1336,7 @@ Both are `false` for an entry whose ownership cannot be proven.
 ### `--clean-menu --yes --json` (success)
 
 ```json
-{"schema_version": 1, "result": "cleaned", "message": "Removed 1 menu entry. Restored 1 icon from its AppImage.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [], "skipped": [], "failed": [], "icons": [{"desktop_file_path": "<abs .desktop path>", "name": "<display name>", "stem": "<desktop id>", "verdict": "restored", "icon_file": "<abs .icons/<stem>.png path>", "error": ""}], "duplicates": {"result": "clean", "checked": 1, "skipped": [], "duplicates": [], "outside_managed_folder": []}}
+{"schema_version": 1, "result": "cleaned", "message": "Removed 1 menu entry. Restored 1 icon from its AppImage. Re-pointed 1 menu entry at the current plugin backend.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [], "skipped": [], "failed": [], "icons": [{"desktop_file_path": "<abs .desktop path>", "name": "<display name>", "stem": "<desktop id>", "verdict": "restored", "icon_file": "<abs .icons/<stem>.png path>", "error": ""}], "entries": [{"desktop_file_path": "<abs .desktop path>", "name": "<display name>", "stem": "<desktop id>", "backend_dir": "<current backend dir>", "verdict": "repaired", "error": ""}], "duplicates": {"result": "clean", "checked": 1, "skipped": [], "duplicates": [], "outside_managed_folder": []}}
 ```
 
 `reason` on a removed entry is `stale` (its resolved target is gone),
@@ -1294,8 +1345,8 @@ Both are `false` for an entry whose ownership cannot be proven.
 keeper the group keeps with `reason: "duplicate-keeper"`. `duplicates` is
 the fresh scan the mutation rides (never raises); a failed run additionally
 carries `failed` with the same per-entry shape and an `error` message.
-`icons` carries one record per scanned entry — see the `--clean-menu`
-section above.
+`icons` and `entries` carry one record per scanned entry — see the
+`--clean-menu` section above.
 
 ### `--sync [--json]`
 
