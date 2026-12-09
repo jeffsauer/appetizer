@@ -388,31 +388,126 @@ Every app's update source is resolved locally, before any network access:
 a custom source from `apps.ini` wins, otherwise the AppImage's embedded
 `.upd_info` ELF section is routed (`gh-releases-zsync|…` → GitHub,
 `zsync|<url>` → static file; anything else → no source). The six managers
-and the `key=value` config keys each accepts:
+below follow the [GearLever update management
+docs](https://gearlever.mijorus.it/docs/overview/); the docs' seventh
+manager (FTP) is not shipped by this plugin.
 
 | Manager | Source | Config keys |
 |---|---|---|
 | `StaticFileUpdater` | Static URL | `url` |
 | `LatestStaticUpdater` | A landing page's newest-build link | `homepage`, `pattern` |
 | `GithubUpdater` | GitHub releases | `repo`, `repo_filename`, `allow_prereleases` |
-| `GitlabUpdater` | GitLab releases | `repo_url`, `repo_filename` |
+| `GitlabUpdater` | GitLab releases (custom instances) | `repo_url`, `repo_filename` |
 | `CodebergUpdater` | Codeberg releases | `repo`, `repo_filename`, `allow_prereleases` |
 | `ForgejoUpdater` | Forgejo releases | `repo_url`, `repo_filename`, `allow_prereleases` |
 
-`LatestStaticUpdater` is for plain static hosts that publish only the
-current build (e.g. a homepage whose links name the newest AppImage): the
-`homepage` is fetched, every link whose FILENAME matches `pattern` is
-resolved relative to the page, and the match is HEAD-checked and compared
-to the installed file's size. Like every digest-free source, the check
-stays informative and installation refuses; no version is invented from
-the filename.
+#### Static URL (`StaticFileUpdater`) — `url`
+
+An https URL to a static AppImage file — e.g.
+`https://example.com/downloads/latest.appimage`. The availability check
+is informative and digest-free: the URL is HEAD-checked (with an
+un-read GET fallback when the server rejects HEAD), the size the server
+advertises (`Content-Length`) is compared against the installed file's
+size, and a difference means a newer build — GearLever's own requirements
+for a static link: the server must support HEAD, return a `Size` header,
+and the new file's size must differ from the installed one (its
+`Content-Type` must also be one of `application/x-iso9660-appimage`,
+`application/vnd.appimage`, `application/x-appimage`,
+`binary/octet-stream` or `application/octet-stream` — this plugin does
+not inspect it). Like every digest-free source, the check only says
+"maybe newer"; installation never installs a plain static URL.
+
+Installation is stricter than the check: a plain static URL publishes no
+digest, so the artifact is refused unless the source carries a `.zsync`
+control file whose `SHA-1` line is the publisher-attested binding the
+plugin will install against (an embedded `zsync|` source installs the
+same way). A control file without a SHA-1 line leaves the app's state
+indeterminate — never a definite "up to date" — and `--update` still
+attempts the download.
+
+#### Latest Static URL (`LatestStaticUpdater`) — `homepage`, `pattern`
+
+Plugin-specific, for plain static hosts that publish only the current
+build (e.g. a homepage whose links name the newest AppImage). The https
+`homepage` is fetched, every anchor whose FILENAME matches the glob
+`pattern` (e.g. `TaskManagerOG-*-x86_64.AppImage`) is resolved relative
+to the page, and the match that survives the local-architecture
+preference is HEAD-checked and compared to the installed file's size.
+Only the latest build is assumed to exist, so a size mismatch means
+newer. No version is invented from the filename and no digest is
+claimed: like every digest-free source, installation refuses and the
+check stays informative.
+
+#### GitHub (`GithubUpdater`) — `repo`, `repo_filename`, `allow_prereleases`
+
+- `repo` — a string of the form `<username>/<repo>`, without additional
+  parameters (e.g. `VSCodium/vscodium`).
+- `repo_filename` — the name of the release asset, as a glob (`*`) for
+  the values that vary per release (e.g. `VSCodium-*-x86_64.AppImage`).
+  It is matched against the asset's full name — it must match exactly,
+  dots vs spaces included (e.g. `Simplexity.AI-*.AppImage`), not just a
+  substring. Many apps publish both x86_64 and arm64 releases; the local
+  architecture is preferred when several assets match.
+- `allow_prereleases` — a boolean (`0`/`1`/`true`/`false`, plus
+  `yes`/`no`/`on`/`off`). When OFF — the default — only the latest
+  non-draft release is followed, ignoring new versions flagged as
+  drafts (some apps do exactly that); when ON, pre-releases are
+  followed.
+
+GitHub is the one release source that verifies a digest before
+installing: the release asset's `sha256:<64 hex>` digest (from the
+GitHub API) is required — missing or malformed refuses before any byte
+is downloaded — and the downloaded file is verified against it. A
+`gh-releases-zsync|…` embedded source is routed through the same path,
+keyed off the embedded string's five fields instead of the config.
+(The other release managers — GitLab/Codeberg/Forgejo — expose no
+digest and refuse installation; a static source can only install through
+a zsync SHA-1 control file.)
+
+#### GitLab (`GitlabUpdater`) — `repo_url`, `repo_filename`
+
+- `repo_url` — the URL of the repo, without additional parameters (e.g.
+  `https://gitlab.com/librewolf-community/browser/appimage`); custom
+  GitLab instances are supported.
+- `repo_filename` — the release asset name as a glob (e.g.
+  `LibreWolf-*.x86_64.AppImage`); many apps publish both x86_64 and
+  arm64 releases, and the local architecture is preferred.
+
+The GitLab release API exposes no digest metadata, so this source is
+informative only: the check is the size comparison and installation
+refuses — nothing could be verified against.
+
+#### Codeberg (`CodebergUpdater`) — `repo`, `repo_filename`, `allow_prereleases`
+
+- `repo` — a string of the form `<username>/<repo>` (e.g.
+  `sonusmix/sonusmix`).
+- `repo_filename` — the release asset name as a glob (e.g.
+  `org.sonusmix.Sonusmix-*.AppImage`); many apps publish both x86_64 and
+  arm64 releases, and the local architecture is preferred.
+- `allow_prereleases` — same meaning as GitHub's: when OFF, drafts and
+  pre-releases are excluded from the release lookup; when ON they are
+  followed.
+
+Codeberg exposes the Gitea release API with no digest metadata, so the
+source is informative only: the check is the size comparison and
+installation refuses.
+
+#### Forgejo (`ForgejoUpdater`) — `repo_url`, `repo_filename`, `allow_prereleases`
+
+- `repo_url` — the URL of the repo, without additional parameters (e.g.
+  `https://git.eden-emu.dev/eden-emu/eden`); custom instances are
+  supported.
+- `repo_filename` — the release asset name as a glob (e.g.
+  `Eden-Linux-*-amd64-clang-pgo.AppImage`); many apps publish both
+  x86_64 and arm64 releases, and the local architecture is preferred.
+- `allow_prereleases` — same meaning as GitHub's: when OFF the source
+  follows the latest release; when ON it follows pre-releases as well.
+
+Like GitLab and Codeberg, the Forgejo release API exposes no digest
+metadata: the check is the size comparison and installation refuses.
 
 The panel's source editors pre-fill from the stored config when opened
-(read back via `--get-update-source`). `repo_filename` is a glob matched
-against the release asset's full name — it must match the asset name
-exactly, including dots vs spaces (e.g. `Simplexity.AI-*.AppImage`),
-not just a substring; when several assets match, the local architecture
-is preferred.
+(read back via `--get-update-source`).
 
 Per-app sources live in
 `$XDG_CONFIG_HOME/io.github.jeffsauer.appetizer/apps.ini` (GearLever-
@@ -430,6 +525,32 @@ folder in place, verifying the icons of the entries that remain and
 rewriting the menu names to match the version setting), then re-reads the
 settings and re-lists, so the panel and the bar converge on the folder the
 setting now names.
+
+**Setting the source from the CLI.** Per the [GearLever CLI
+docs](https://gearlever.mijorus.it/docs/update-source/), the same update
+management is reachable from the command line — this plugin ships
+`python3 backend/main.py` instead of the `gearlever` alias:
+
+```sh
+# list the managers (and, with --json, the keys each one accepts)
+python3 backend/main.py --list-update-managers --json
+
+# set a custom source for an app (<target>: AppImage path, desktop id or app name)
+python3 backend/main.py --set-update-source <target> --manager GithubUpdater \
+  repo=<username>/<repo> \
+  repo_filename=<pattern> \
+  allow_prereleases=1       # booleans: 0/1, true/false (also yes/no, on/off)
+
+# read the stored source back; remove it again
+python3 backend/main.py --get-update-source <target> --json
+python3 backend/main.py --set-update-source <target> --unset
+```
+
+Every manager is configured with exactly the set of keys it accepts —
+missing or extra keys are a usage error, so `--list-update-managers --json`
+is the source of truth for what a given manager takes. `--unset` removes
+the stored config again; a manual `--set-update-source` always beats the
+embedded `.upd_info` routing.
 
 ### Updating
 
