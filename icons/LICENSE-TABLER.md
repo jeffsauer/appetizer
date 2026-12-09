@@ -10,7 +10,7 @@ the files.
 Source: https://github.com/tabler/tabler-icons
 Path in the upstream repository: `icons/outline/<name>.svg`
 
-Bundled icons: `cube-unfolded`, `plus`, `refresh`, `player-play`, `trash`, `arrow-up`, `cloud-download`, `settings`, `pin`.
+Bundled icons: `cube-unfolded`, `plus`, `refresh`, `player-play`, `trash`, `arrow-up`, `cloud-download`, `settings`, `pin`, `logs`.
 
 One file is NOT from upstream: `broom.svg` is hand-drawn for this plugin
 (no tabler icon of that name exists upstream) and follows the same stroke

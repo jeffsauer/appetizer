@@ -30,10 +30,14 @@ Item {
   property string fontFamily
   property real controlHeight
 
+  // Whether the status log panel is showing; the logs button toggles it.
+  property bool statusPanelOpen: false
+
   // The [Integrate] button toggles the picker; refresh/check-updates run their
   // verbs; update-all opens the consent card; pin flips the overlay into a
   // floating window; cleanup toggles the cleanup card; settings toggles the
-  // settings card. All handled by the panel.
+  // settings card; the logs button toggles the status log panel. All
+  // handled by the panel.
   signal integrateClicked()
   signal refreshClicked()
   signal checkUpdatesClicked()
@@ -41,6 +45,7 @@ Item {
   signal cleanupClicked()
   signal pinToggled()
   signal settingsClicked()
+  signal logsClicked()
 
   width: parent.width
   implicitHeight: headerRow.implicitHeight
@@ -315,6 +320,42 @@ Item {
       }
 
       onClicked: cardHeader.settingsClicked()
+    }
+
+    // Status log: toggles the multi-line status panel below the list. The
+    // icon tints accent while the panel is showing, so the state reads at
+    // a glance; the tooltip flips with it.
+    Button {
+      id: logsButton
+      text: ""
+      anchors.verticalCenter: parent.verticalCenter
+      foreground: cardHeader.foreground
+      accent: Color.accent
+      fontFamily: cardHeader.fontFamily
+      fontSize: Style.font.bodySmall
+      implicitHeight: cardHeader.controlHeight
+      tooltipText: cardHeader.statusPanelOpen
+        ? cardHeader.strings.statusLogHide : cardHeader.strings.statusLogShow
+      implicitWidth: logsRow.implicitWidth
+        + logsButton.horizontalPadding * 2
+        + logsButton._reservedBorderLeft
+        + logsButton._reservedBorderRight
+
+      Row {
+        id: logsRow
+        anchors.centerIn: parent
+        spacing: Style.spacing.xs
+
+        ThemeIcon {
+          name: "logs"
+          size: Style.font.icon
+          strokeWidth: 1.75
+          color: cardHeader.statusPanelOpen ? Color.accent : logsButton.foreground
+          anchors.verticalCenter: parent.verticalCenter
+        }
+      }
+
+      onClicked: cardHeader.logsClicked()
     }
   }
 }

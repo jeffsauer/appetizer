@@ -162,7 +162,13 @@ Panel {
   property bool busyUpdates: false
   property bool busySync: false
   property string lastError: ""
-  property string statusText: ""
+  // The status log: up to 500 lines of the latest status messages (the
+  // store's session scrollback), mirrored into a reactive property so the
+  // panel re-renders when the store changes. Session-only, never persisted.
+  property var statusLog: []
+  // Whether the multi-line status panel is showing. Session-only and
+  // controlled solely by the toolbar's logs button.
+  property bool statusPanelOpen: false
   property var unsubscribe: null
   property var pendingIds: []
 
@@ -364,7 +370,7 @@ Panel {
     jobStates = mirrors
     jobsBusy = Model.anyJobActive()
     lastError = Model.state.lastError
-    statusText = Model.state.status
+    statusLog = Model.state.statusLog.slice()
     pendingIds = Model.pendingUpdateIds()
     // A bar-widget drop waits here for an idle store (see
     // tryConsumePendingDrop): the sync after the last in-flight call
@@ -1102,6 +1108,18 @@ Panel {
   function readDropPayload(payloadJson) { return integrateCtl.readDropPayload(payloadJson) }
   function tryConsumePendingDrop() { return integrateCtl.tryConsumePendingDrop() }
 
+  // The toolbar's logs toggle. Opening pins the log to its tail (the latest
+  // lines) after layout settles; closing discards the visit's scroll state.
+  function toggleStatusPanel() {
+    statusPanelOpen = !statusPanelOpen
+    if (statusPanelOpen) Qt.callLater(root.stickStatusToLatest)
+  }
+
+  function stickStatusToLatest() {
+    if (!statusPanelOpen || !statusFlick) return
+    statusFlick.contentY = Math.max(0, statusFlick.contentHeight - statusFlick.height)
+  }
+
   // In-panel notices (status line and error banner) are VISIT-scoped, not
   // store-scoped (reported 2026-11-20): the store outlives this QML object,
   // so a notice left showing at close was re-mirrored on every reopen.
@@ -1457,6 +1475,7 @@ Panel {
             busyRemove: root.busyRemove
             pendingIds: root.pendingIds
             pinned: root.pinned
+            statusPanelOpen: root.statusPanelOpen
             subtitleText: root.subtitleText
             strings: root.strings
             foreground: root.foreground
@@ -1476,18 +1495,22 @@ Panel {
               else root.requestCleanup()
             }
             onSettingsClicked: root.toggleSettings()
+            onLogsClicked: root.toggleStatusPanel()
           }
 
           PanelSeparator { foreground: root.foreground }
 
-          // ---- Error / status area -------------------------------------
+          // ---- Error banner ────────────────────────────────────────────
+          // Errors are the one notice that still lives in an in-line banner:
+          // they are urgent, persist until replaced, and are never lost to a
+          // scrollback. Status messages are the log panel's job (see below).
           BorderSurface {
             id: noticeBanner
             width: parent.width
-            visible: root.lastError !== "" || root.statusText !== ""
+            visible: root.lastError !== ""
             implicitHeight: visible ? noticeRow.implicitHeight + Style.spacing.sm * 2 : 0
-            color: Util.alpha(root.lastError !== "" ? root.urgent : Color.accent, 0.10)
-            borderSpec: Border.flat(Util.alpha(root.lastError !== "" ? root.urgent : Color.accent, 0.55), Math.max(1, Style.normalBorderWidth))
+            color: Util.alpha(root.urgent, 0.10)
+            borderSpec: Border.flat(Util.alpha(root.urgent, 0.55), Math.max(1, Style.normalBorderWidth))
             radius: Style.cornerRadius
 
             Row {
@@ -1500,8 +1523,8 @@ Panel {
               spacing: Style.spacing.sm
 
               Text {
-                text: root.lastError !== "" ? root.lastError : root.statusText
-                color: root.lastError !== "" ? root.urgent : Color.accent
+                text: root.lastError
+                color: root.urgent
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 wrapMode: Text.WordWrap
@@ -1761,6 +1784,67 @@ Panel {
                         : Math.max(0, root.textFieldFocusCount + delta)
                     }
                   }
+                }
+              }
+            }
+          }
+
+          // ---- Status log panel ─────────────────────────────────────────
+          // The session scrollback of status messages: the latest 500 lines,
+          // newest at the bottom, auto-sticking to the tail while the user
+          // has not scrolled up. Hidden until the toolbar's logs button is
+          // pressed (the accent tint on that icon shows the state).
+          BorderSurface {
+            id: statusPanel
+            visible: root.statusPanelOpen
+            width: parent.width
+            implicitHeight: visible ? statusCol.implicitHeight + Style.spacing.sm * 2 : 0
+            color: Util.alpha(Color.accent, 0.05)
+            borderSpec: Border.flat(Util.alpha(Color.accent, 0.28), Math.max(1, Style.normalBorderWidth))
+            radius: Style.cornerRadius
+
+            Column {
+              id: statusCol
+              width: parent.width - Style.spacing.sm * 2
+              anchors.centerIn: parent
+              spacing: 0
+
+              Text {
+                visible: root.statusLog.length === 0
+                text: root.strings.statusLogEmpty
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                horizontalAlignment: Text.AlignHCenter
+                width: parent.width
+              }
+
+              Flickable {
+                id: statusFlick
+                visible: root.statusLog.length > 0
+                width: parent.width
+                height: Math.min(statusLogText.implicitHeight, Style.space(150))
+                contentWidth: width
+                contentHeight: statusLogText.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+                // Keep the tail in view: stick to the bottom unless the
+                // user has scrolled up. onContentYChanged re-derives the
+                // flag from the live position, so a programmatic tail
+                // re-pin is never mistaken for a user scroll.
+                property bool keepAtBottom: true
+                onContentHeightChanged: if (keepAtBottom) contentY = Math.max(0, contentHeight - height)
+                onContentYChanged: keepAtBottom = contentY + height >= contentHeight - 4
+
+                Text {
+                  id: statusLogText
+                  width: statusFlick.width
+                  text: root.statusLog.join("\n")
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
                 }
               }
             }

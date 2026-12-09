@@ -22,7 +22,7 @@ The panel opens with the Appetizer logo band (the bitten-tile mark in
 its fixed brand colors, plus the wordmark and tagline in the theme's
 colors and font), then the header row of
 icon-only buttons with tooltips —
-Integrate, Refresh, Check updates, Pin, Clean up, Settings. Pin toggles the panel
+Integrate, Refresh, Check updates, Update all, Pin, Clean up, Settings, Logs. Pin toggles the panel
 between the full-screen overlay and a compact floating window
 (session-only, never persisted). While pinned, the floating window can be
 repositioned on screen by dragging it with the mouse by its logo band —
@@ -45,14 +45,29 @@ one text-only line naming it as the most common cause. No command, no
 button: the hint names the library and nothing more, and a `present` or
 `unknown` probe never adds it. An unpinned launch closes the panel, so
 nothing can observe the launch afterwards and no failure is claimed.
-Banners persist until they are replaced or the panel closes — nothing
-auto-clears them any more, and there is no Dismiss button. The refresh,
-check-for-updates, update-all and clean-up flows name the AppImage being
-worked on while it runs. The update batch is the one flow whose banner
-does not linger: each app's done line names the AppImage ("Name updated to
-version"), and once the batch has settled the banner is dismissed — a
-concurrent flow's line is never touched. A backend call that overruns its watchdog
-reports a timeout — never a misleading "python3 missing" hint.
+Errors persist until they are replaced or the panel closes — nothing
+auto-clears them any more, and there is no Dismiss button. Status messages
+do not persist in a banner — they are the status log panel's job (see the
+status-log note below): the refresh, check-for-updates, update-all and
+clean-up flows name the AppImage being worked on while it runs, each line
+landing in that log. The update batch is the one flow whose current line
+is dismissed at the end: each app's done line names the AppImage ("Name
+updated to version"), and once the batch has settled the current line is
+cleared — never a line owned by a concurrent flow. A backend call that
+overruns its watchdog reports a timeout — never a misleading "python3
+missing" hint.
+
+**Status log.** Every status message is also appended to a session
+scrollback: a log panel at the bottom of the column, below the AppImage
+list, holding up to 500 lines of the latest status messages. It auto-sticks
+to the tail while the user has not scrolled up, and is toggled by the
+logs icon in the toolbar — its accent tint shows whether the panel is
+open, and the tooltip flips between "Show status log" and "Hide status log".
+The log is never cleared by a notice (clearing the current status leaves
+the history alone); only closing the shell session discards it. Errors
+are the exception to the scrollback: they stay in the in-line error
+banner at the top, urgent-colored, exactly as before — status messages
+live in the log, errors live in the banner.
 
 ## Requirements
 
@@ -591,9 +606,9 @@ close, and spawns nothing until you accept (`Enter`; `Esc` cancels).
 Accepting starts one background job per app — each with the same per-app
 claim as the row's Update button — so a running app is closed only after
 that confirmation, and an app whose source cannot prove its artifact is
-never offered. Each app's done line names the AppImage; the banner is
-dismissed the moment the last app settles (a failed or refused app still
-counts as settled — an error banner is the one line the batch leaves up).
+never offered. Each app's done line names the AppImage; the current line is
+cleared the moment the last app settles (a failed or refused app still
+counts as settled — an error banner is the one notice the batch leaves up).
 
 A running app is the one exception to that one-click flow: **Update**
 asks first, naming the app and how many processes the confirm will
@@ -603,9 +618,9 @@ backend closes the app when the job starts — but only when the source
 really has a newer release, never for an update that turns out to be
 `up-to-date` — and again immediately before it replaces the file,
 records the close as `force_quit` in the job document, and the done
-banner says the app was closed. A close that needed `SIGKILL` says
+line says the app was closed. A close that needed `SIGKILL` says
 force-quit instead, and an `error` document carries the same record
-with a banner clause saying the app was closed *before* the update
+with a line clause saying the app was closed *before* the update
 failed. From a terminal `--update` asks the same question, while a
 script gets `skipped-running` (its message names `--kill-running`)
 unless it passes the flag itself; `--async` asks too when stdin is a

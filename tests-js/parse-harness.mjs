@@ -33,8 +33,9 @@ import * as c22 from "./harness/cases/22-duplicates.mjs"
 import * as c23 from "./harness/cases/23-batch-progress.mjs"
 import * as c24 from "./harness/cases/24-refresh-flow.mjs"
 import * as c25 from "./harness/cases/25-update-all.mjs"
+import * as c26 from "./harness/cases/26-status-log.mjs"
 
-const cases = [c01, c02, c03, c04, c05, c06, c07, c08, c09, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24, c25]
+const cases = [c01, c02, c03, c04, c05, c06, c07, c08, c09, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21, c22, c23, c24, c25, c26]
 for (const c of cases) c.run()
 
 cleanupLive()
