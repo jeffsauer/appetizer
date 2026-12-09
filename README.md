@@ -24,8 +24,15 @@ colors and font), then the header row of
 icon-only buttons with tooltips —
 Integrate, Refresh, Check updates, Pin, Clean up, Settings. Pin toggles the panel
 between the full-screen overlay and a compact floating window
-(session-only, never persisted). When updates are pending, the bar
-badge turns urgent and counts them.
+(session-only, never persisted). While pinned, the floating window can be
+repositioned on screen by dragging it with the mouse by its logo band —
+the band is the drag handle (it is pure decoration, so it is a safe grab
+surface); the window always stays fully on screen, re-centers itself the
+first time it floats, and the position — like the pinned state itself —
+is session-only and never persisted. The unpinned overlay keeps its
+full-screen anchors and is deliberately not draggable: it owns the whole
+screen, so there is nothing to reposition. When updates are pending, the
+bar badge turns urgent and counts them.
 
 Errors are never silent: a hung backend or invalid JSON surfaces as a
 dismissible banner in the panel, and a missing `python3` swaps the panel

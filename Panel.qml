@@ -201,6 +201,14 @@ Panel {
   // Session-only window mode: pinned turns the full-screen overlay into a
   // compact floating window sized to the card (never persisted).
   property bool pinned: false
+  // Session-only drag position of that floating window, in screen
+  // coordinates (top-left of the window surface). -1 = never dragged, so
+  // the window centers itself on the screen until the user grabs it by
+  // the logo band. Like the pin state itself, never persisted.
+  property real pinLeft: -1
+  property real pinTop: -1
+  // True while the logo band is being dragged; drives the grab cursor.
+  property bool dragging: false
   property bool settingsBusy: false
   property bool editEnabled: false
   property int editInterval: 1500
@@ -212,6 +220,25 @@ Panel {
   // (the folder is the only rule) — the chain re-lists after it finishes
   // instead of only re-reading --settings.
   property bool pendingSettingRelist: false
+
+  // Effective pinned-window position, in screen coordinates, clamped so
+  // the window always stays fully on screen. Until the user drags (or
+  // after a screen resize that shrinks the room), the window centers itself.
+  readonly property real windowScreenW: window.screen ? window.screen.width : 1920
+  readonly property real windowScreenH: window.screen ? window.screen.height : 1080
+  readonly property real windowW: window.implicitWidth
+  readonly property real windowH: window.implicitHeight
+  readonly property real centerPinLeft: Math.max(Style.gapsOut, Math.round((windowScreenW - windowW) / 2))
+  readonly property real centerPinTop: Math.max(Style.gapsOut, Math.round((windowScreenH - windowH) / 2))
+  readonly property real maxPinLeft: Math.max(0, windowScreenW - windowW)
+  readonly property real maxPinTop: Math.max(0, windowScreenH - windowH)
+  readonly property real currentPinLeft: Math.max(0, Math.min(root.pinLeft >= 0 ? root.pinLeft : centerPinLeft, maxPinLeft))
+  readonly property real currentPinTop: Math.max(0, Math.min(root.pinTop >= 0 ? root.pinTop : centerPinTop, maxPinTop))
+
+  function setPinPosition(x, y) {
+    root.pinLeft = Math.max(0, Math.min(x, root.maxPinLeft))
+    root.pinTop = Math.max(0, Math.min(y, root.maxPinTop))
+  }
   // Set when the pending queue changes the installed entries' Name (the
   // version-suffix rule) — the chain re-writes every entry via
   // --refresh-menu-names after it finishes.
@@ -1186,10 +1213,22 @@ Panel {
     id: window
     visible: root.opened
     anchors {
-      top: !root.pinned
+      // Pinned: anchor only the top-left corner so the surface can be
+      // positioned by margins (the drag), the card size stays content-
+      // driven and the bottom/right edges stay free. Unpinned: fill the
+      // screen.
+      top: true
       bottom: !root.pinned
-      left: !root.pinned
+      left: true
       right: !root.pinned
+    }
+    // Position of the surface, in screen coordinates (top-left corner).
+    // 0 in the unpinned overlay, where the screen anchors own placement.
+    margins {
+      top: root.pinned ? root.currentPinTop : 0
+      left: root.pinned ? root.currentPinLeft : 0
+      bottom: 0
+      right: 0
     }
     // Pinned: drop the screen anchors and size the layer surface to the
     // card plus a margin; unpinned the anchors win and the implicit sizes
@@ -1325,6 +1364,53 @@ Panel {
               // text color and font, never the Qt palette fallbacks.
               titleColor: Color.popups.text
               fontFamily: root.fontFamily
+            }
+
+            // Pinned: the band is the drag handle — grab the floating
+            // window by its logo and move it anywhere on the screen. The
+            // unpinned overlay stays a plain decoration (it owns the whole
+            // screen, so there is nothing to reposition). A plain click
+            // ends the press without moving the window.
+            MouseArea {
+              id: dragArea
+              anchors.fill: parent
+              visible: root.pinned
+              acceptedButtons: Qt.LeftButton
+              cursorShape: root.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+              // The drag is measured in SCREEN coordinates, not local ones:
+              // moving the window under the cursor would otherwise reset the
+              // local mouse position, feeding each move back into the next.
+              // mapToGlobal gives the cursor's scene position, so the window
+              // can always be placed exactly where the cursor (minus the
+              // grab offset) puts it.
+              property real pressGlobalX: 0
+              property real pressGlobalY: 0
+              property real pressStartLeft: 0
+              property real pressStartTop: 0
+              // A short way from the press is still a click, not a move —
+              // the window only starts tracking once the pointer is far
+              // enough from where it was grabbed.
+              property bool dragStarted: false
+              onPressed: function(mouse) {
+                var g = mapToGlobal(mouse.x, mouse.y)
+                pressGlobalX = g.x
+                pressGlobalY = g.y
+                pressStartLeft = root.currentPinLeft
+                pressStartTop = root.currentPinTop
+                dragStarted = false
+                root.dragging = true
+              }
+              onPositionChanged: function(mouse) {
+                if (!root.dragging) return
+                var g = mapToGlobal(mouse.x, mouse.y)
+                var dx = g.x - pressGlobalX
+                var dy = g.y - pressGlobalY
+                if (!dragStarted && Math.hypot(dx, dy) < Style.space(6)) return
+                dragStarted = true
+                root.setPinPosition(pressStartLeft + dx, pressStartTop + dy)
+              }
+              onReleased: function(mouse) { root.dragging = false }
+              onCanceled: root.dragging = false
             }
           }
 
