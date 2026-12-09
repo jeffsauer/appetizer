@@ -39,7 +39,7 @@ from ..desktop_entry import DesktopEntry
 from ..ini_config import Config
 from ..install_writes import _atomic_write_bytes
 from .envelope import (EXIT_OK, EXIT_USAGE, OperationError, UsageError,
-                       _ask, _print_json, _reject_unknown_options,
+                       _ask, _emit_progress, _print_json, _reject_unknown_options,
                        _remove_flag_value, appimage_provider)
 
 # An entry that cannot be classified (unreadable, not a regular file, a
@@ -840,7 +840,7 @@ def _set_record_icon_path(record, icon_path):
                         record.get('desktop_file_path') or '', e)
 
 
-def icons_for_menu():
+def icons_for_menu(progress=None):
     """Best-effort verification of every plugin-owned entry's icon.
 
     The icon half of --clean-menu, with no removal phase and no prompts:
@@ -854,6 +854,11 @@ def icons_for_menu():
     result, a broken AppImage or an unwritable tree is a reported verdict.
     The AppImage file itself is never touched and hand-set icons that
     exist are never managed.
+
+    `progress`, when given, is called once per scanned entry — right
+    before that entry's work — as `progress('verifying-icons', name=<name>)`.
+    The sync flow hands the caller the per-app progress line; the other
+    callers pass nothing and the pass is silent.
 
     Returns the verdict list — one record per scanned entry (the same
     shape the additive `icons` key of --clean-menu carries)."""
@@ -876,9 +881,11 @@ def icons_for_menu():
             icon.save_sanitized_registry(reg)
 
         for i, action in enumerate(actions):
+            verdict = verdicts[i]
+            if progress:
+                progress('verifying-icons', name=verdict.get('name') or '')
             if action is None:
                 continue
-            verdict = verdicts[i]
             record = _record_for_entry(verdict['desktop_file_path'])
             err = _apply_icon_action(verdict['desktop_file_path'], record,
                                      action)
@@ -1395,6 +1402,13 @@ def cmd_clean_menu(args):
     assume_yes = ('-y' in args) or ('--yes' in args)
     force_delete = '--delete' in args
 
+    # Per-app progress documents: the clean-up panel shows which entry is
+    # in progress. Plain runs emit nothing; the final document is unchanged.
+    def _progress(phase, **fields):
+        if not json_output:
+            return
+        _emit_progress(phase, **fields)
+
     if json_output and not assume_yes:
         _print_json({
             'schema_version': constants.JSON_SCHEMA_VERSION,
@@ -1547,6 +1561,7 @@ def cmd_clean_menu(args):
     removed = []
     failed = []
     for e, reason in to_remove:
+        _progress('cleaning', name=e['name'] or os.path.basename(e['path']))
         try:
             _removed_files, _icon, icon_deleted, record_deleted = \
                 _remove_entry_surgically(e, force_delete)
@@ -1570,6 +1585,7 @@ def cmd_clean_menu(args):
         if not action:
             continue
         verdict = icon_verdicts[i]
+        _progress('cleaning', name=verdict['name'])
         record = _record_for_entry(verdict['desktop_file_path'])
         err = _apply_icon_action(verdict['desktop_file_path'], record, action)
         if err:
@@ -1581,6 +1597,7 @@ def cmd_clean_menu(args):
         if not action:
             continue
         verdict = entry_verdicts[i]
+        _progress('cleaning', name=verdict['name'])
         record = _record_for_entry(verdict['desktop_file_path'])
         err = _apply_entry_repair(verdict['desktop_file_path'], record, action)
         if err:
@@ -1711,7 +1728,7 @@ def _plain_entry_name(name, version):
     return stripped
 
 
-def refresh_menu_names():
+def refresh_menu_names(progress=None):
     """Rewrite every installed menu entry's Name to match the
     include_version_in_menu setting.
 
@@ -1723,7 +1740,10 @@ def refresh_menu_names():
 
     Best-effort: a listing or an entry that cannot be read is logged and
     skipped, never raised — the sync verb's whole purpose is to stay up
-    whatever the menu holds. Returns {'include_version_in_menu': bool,
+    whatever the menu holds. `progress`, when given, is called once per
+    readable entry, right before that entry is rewritten — as
+    `progress('refreshing-names', name=<name>)`. Returns
+    {'include_version_in_menu': bool,
     'refreshed': [{'path': <abs>, 'name': <new Name>}, ...], 'unchanged':
     <int>}; never raises."""
     include_version = settings.load_settings()['include_version_in_menu']
@@ -1740,6 +1760,8 @@ def refresh_menu_names():
         desktop_path = el.desktop_file_path
         if not desktop_path or not os.path.isfile(desktop_path):
             continue
+        if progress:
+            progress('refreshing-names', name=el.name or '')
         try:
             entry = DesktopEntry(path=desktop_path)
         except Exception as e:

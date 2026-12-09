@@ -20,6 +20,14 @@ from helpers import (FakeXDGTestCase, FixtureHTTPServer, download_fixture,
                      make_minimal_elf)
 from cli_support import InProcessCliMixin
 
+
+def _last_json(out):
+    """The result document of a --json run: the last stdout line.
+    --list-updates emits progress documents ahead of it, so callers read
+    the last line, never the whole stream."""
+    return json.loads(out.splitlines()[-1])
+
+
 from appetizer import (cli, constants, extractor, launch, net,
                               updaters, utils)
 from appetizer import settings as appimage_settings
@@ -55,7 +63,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
         with mock.patch.object(net, 'check_internet', return_value=False):
             out, err, code = self.run_cmd(cli.cmd_list_updates, ['--json'])
         self.assertEqual(code, 1)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['result'], 'error')
         self.assertEqual(payload['error'], 'Internet connection not available')
 
@@ -72,7 +80,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
         with mock.patch.object(net, 'check_internet', return_value=True):
             out, err, code = self.run_cmd(cli.cmd_list_updates, ['--json'])
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['schema_version'], 1)
         self.assertEqual(len(payload['updates']), 1)
         update = payload['updates'][0]
@@ -101,14 +109,14 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
         with mock.patch.object(net, 'check_internet', return_value=True):
             out, err, code = self.run_cmd(cli.cmd_list_updates, ['--json'])
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out)['updates'], [])
+        self.assertEqual(_last_json(out)['updates'], [])
 
     def test_fetch_updates_offline(self):
         self.install_fake_app()
         with mock.patch.object(net, 'check_internet', return_value=False):
             out, err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {
+        self.assertEqual(_last_json(out), {
             'schema_version': 1, 'updates': [],
             'notified': False, 'offline': True})
         # offline rounds must not touch the state file
@@ -122,7 +130,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
                 mock.patch.object(cli, 'run_command', sent):
             out, err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(len(payload['updates']), 1)
         self.assertTrue(payload['notified'])
         self.assertFalse(payload['offline'])
@@ -142,9 +150,9 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
         with mock.patch.object(net, 'check_internet', return_value=True), \
                 mock.patch.object(cli, 'run_command', sent) as sent2:
             out, err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
-        self.assertEqual(json.loads(out)['notified'], False)
+        self.assertEqual(_last_json(out)['notified'], False)
         self.assertEqual(sent2.call_count, 1)
-        self.assertEqual(len(json.loads(out)['updates']), 1)
+        self.assertEqual(len(_last_json(out)['updates']), 1)
 
     def test_fetch_updates_notification_failure_is_not_fatal(self):
         self._app_with_source({'/f.appimage': (200, {}, b'B' * 5000)})
@@ -153,7 +161,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
                                   side_effect=FileNotFoundError('notify-send')):
             out, err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
         self.assertEqual(code, 0)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['notified'], False)
         self.assertEqual(len(payload['updates']), 1)
         # the state is still saved (the release was seen)
@@ -167,7 +175,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
                                   mock.Mock(
                                       return_value=mock.Mock(returncode=1))):
             out, err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
-        self.assertEqual(json.loads(out)['notified'], False)
+        self.assertEqual(_last_json(out)['notified'], False)
 
     def test_update_reports_up_to_date_before_the_running_guard(self):
         appimage, _desktop, _icon = self.install_fake_app()
@@ -191,7 +199,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
             out, err, code = self.run_cmd(
                 cli.cmd_update, ['fakeapp', '--yes', '--json'])
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         # ticket #28(A): the availability decision comes before the
         # running guard, so a running app with nothing to install is up
         # to date — never `skipped-running`, and nothing is closed for a
@@ -205,7 +213,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
             out, err, code = self.run_cmd(
                 cli.cmd_update, ['fakeapp', '--yes', '--json', '--force'])
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)['result'], 'up-to-date')
+        self.assertEqual(_last_json(out)['result'], 'up-to-date')
 
     def _write_dwarfs_appimage(self, name='new.appimage',
                                extra=b'payload') -> tuple:
@@ -233,7 +241,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
             out, err, code = self.run_cmd(
                 cli.cmd_update, ['fakeapp', '--yes', '--json'])
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['result'], 'updated')
         self.assertEqual(payload['downloaded_bytes'], len(new_body))
         self.assertEqual(payload['app']['current_version'], 'v2.1.0')
@@ -257,7 +265,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
             out, err, code = self.run_cmd(
                 cli.cmd_update, ['fakeapp', '--yes', '--json'])
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['result'], 'updated')
         self.assertEqual(payload['downloaded_bytes'], len(new_body))
         self.assertEqual(Path(appimage).read_bytes(), new_body)
@@ -369,7 +377,7 @@ class InProcessUpdateCliTests(InProcessCliMixin, FakeXDGTestCase):
         out, err, code = self.run_cmd(cli.cmd_update,
                                       ['fakeapp', '--json'])
         self.assertEqual(code, 2)
-        self.assertEqual(json.loads(out)['result'], 'error')
+        self.assertEqual(_last_json(out)['result'], 'error')
 
 
 class FixtureCliTests(FakeXDGTestCase):
@@ -400,7 +408,7 @@ class FixtureCliTests(FakeXDGTestCase):
         src = self._fresh_fixture()
         result = self.run_cli('--integrate', src, '--yes', '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
+        payload = _last_json(result.stdout)
         self.assertEqual(payload['result'], 'integrated')
 
         appimage = payload['app']['path']
@@ -452,7 +460,7 @@ class FixtureCliTests(FakeXDGTestCase):
             content = f.read()
         self.assertIn('Name=Neovim (v0.11.3)', content)
 
-        payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
+        payload = _last_json(self.run_cli('--list-installed', '--json').stdout)
         self.assertEqual(payload['installed'][0]['name'], 'Neovim (v0.11.3)')
 
     def test_list_after_integrate(self):
@@ -460,7 +468,7 @@ class FixtureCliTests(FakeXDGTestCase):
         self.run_cli('--integrate',
                      os.path.join(self.downloads, 'nvim.appimage'),
                      '--yes')
-        payload = json.loads(self.run_cli('--list-installed', '--json').stdout)
+        payload = _last_json(self.run_cli('--list-installed', '--json').stdout)
         self.assertEqual(len(payload['installed']), 1)
         app = payload['installed'][0]
         self.assertEqual(app['name'], 'Neovim')
@@ -474,7 +482,7 @@ class FixtureCliTests(FakeXDGTestCase):
         result = self.run_cli('--remove', 'Neovim', '--yes',
                               '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
+        payload = _last_json(result.stdout)
         self.assertEqual(payload['result'], 'removed')
 
         # everything landed in trash
@@ -487,7 +495,7 @@ class FixtureCliTests(FakeXDGTestCase):
         self.assertEqual(os.listdir(self.managed_dir),
                          ['.icons'])
         self.assertEqual(
-            json.loads(self.run_cli('--list-installed', '--json').stdout)
+            _last_json(self.run_cli('--list-installed', '--json').stdout)
             ['installed'], [])
 
     def test_integrate_same_content_is_already_integrated(self):
@@ -499,7 +507,7 @@ class FixtureCliTests(FakeXDGTestCase):
                               os.path.join(self.downloads, 'two.appimage'),
                               '--yes', '--json')
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(json.loads(result.stdout)['result'],
+        self.assertEqual(_last_json(result.stdout)['result'],
                          'already-integrated')
         # the second copy was left where it was
         self.assertTrue(os.path.exists(
@@ -516,7 +524,7 @@ class FixtureCliTests(FakeXDGTestCase):
                               os.path.join(self.downloads, 'b.appimage'),
                               '--yes', '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
+        payload = _last_json(result.stdout)
 
         self.assertEqual(payload['app']['path'],
                          os.path.join(self.managed_dir,
@@ -634,7 +642,7 @@ Terminal=false
         src = self._fresh_fixture(extra=b'x')
         result = self.run_cli('--integrate', src, '--yes', '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
+        payload = _last_json(result.stdout)
 
         self.assertEqual(payload['result'], 'integrated')
         self.assertIn('icons', payload)
@@ -664,7 +672,7 @@ Terminal=false
         src = self._fresh_fixture()
         result = self.run_cli('--integrate', src, '--yes', '--json')
         self.assertEqual(result.returncode, 0, result.stderr)
-        payload = json.loads(result.stdout)
+        payload = _last_json(result.stdout)
 
         self.assertEqual(payload['result'], 'integrated')
         self.assertIn('icons', payload)

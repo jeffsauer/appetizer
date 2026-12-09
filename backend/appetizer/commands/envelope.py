@@ -14,7 +14,7 @@ import logging
 import os
 import sys
 
-from .. import launch, procs, utils
+from .. import constants, launch, procs, utils
 from ..provider import AppImageProvider
 
 EXIT_OK = 0
@@ -41,6 +41,20 @@ def _json_dump(data) -> str:
 
 def _print_json(data):
     print(_json_dump(data))
+
+
+def _emit_progress(phase, **fields):
+    """Emit one `event: progress` NDJSON line on stdout, flushed at once.
+
+    The caller gates on --json: a plain run emits nothing, so its human
+    output is untouched. Lines precede the single result document, which is
+    unchanged and still last. A caller that reads only the last line keeps
+    working; unknown `phase` values must be ignored."""
+    doc = {'schema_version': constants.JSON_SCHEMA_VERSION,
+           'event': 'progress', 'phase': phase}
+    doc.update(fields)
+    _print_json(doc)
+    sys.stdout.flush()
 
 
 def _ask(message: str, options: list) -> str:

@@ -125,8 +125,10 @@ for path in sorted(PKG.rglob('*.py')):
             err('bounded-subprocess', path, i + 1,
                 'subprocess.run without timeout= within 6 lines')
 
-# Rule 6: QML collector wiring (round-2 finding #3). Every StdioCollector
-# block must keep its onRead: producer-side bound — brace-aware scan, enough
+# Rule 6: QML collector wiring (round-2 finding #3). Every stream reader
+# block (SplitParser — the producer-side bound and the line reader; the one
+# remaining StdioCollector is SafeTextField's clipboard helper, which must
+# keep its onRead too) must keep its onRead: — brace-aware scan, enough
 # for these flat blocks. Comments (// and /* */) and string literals are
 # stripped first so braces or onRead: inside them cannot fool the scan;
 # newlines are preserved so reported line numbers stay the original ones.
@@ -177,11 +179,11 @@ def strip_comments_and_strings(text, keep_strings=False):
 
 for path in QML:
     text = strip_comments_and_strings(path.read_text(encoding='utf-8'))
-    for m in re.finditer(r'\bStdioCollector\b', text):
+    for m in re.finditer(r'\b(?:SplitParser|StdioCollector)\b', text):
         open_brace = text.find('{', m.end())
         if open_brace == -1:
             err('qml-collector', path, text.count('\n', 0, m.start()) + 1,
-                'StdioCollector without a brace block')
+                'stream reader without a brace block')
             continue
         depth, i = 0, open_brace
         while i < len(text):
@@ -195,10 +197,10 @@ for path in QML:
         lineno = text.count('\n', 0, m.start()) + 1
         if i >= len(text):
             err('qml-collector', path, lineno,
-                'unbalanced StdioCollector block')
+                'unbalanced stream reader block')
         elif 'onRead:' not in text[open_brace:i + 1]:
             err('qml-collector', path, lineno,
-                'StdioCollector block without onRead: — the producer-side '
+                'stream reader block without onRead: — the producer-side '
                 'stream bound must stay wired')
 
 # Rule 7: shell-source constancy (round-3 finding). The functions below

@@ -77,11 +77,13 @@ Item {
     panel.updateAllOpen = true
   }
 
-  // Dismiss: nothing is spawned, nothing is closed.
+  // Dismiss: nothing is spawned, nothing is closed. Once a batch has been
+  // accepted it owns its own ids and finishes on its own timeline — closing
+  // the card (or opening another consent card) must not drain it.
   function dismissUpdateAll() {
     panel.updateAllOpen = false
     panel.updateAllApps = []
-    panel.updateAllQueue = []
+    if (panel.updateAllBatch.length === 0) panel.updateAllQueue = []
   }
 
   // Accept: one background job per app through --update --async. The consent
@@ -92,9 +94,10 @@ Item {
     var apps = panel.updateAllApps
     panel.updateAllOpen = false
     panel.updateAllApps = []
-    var queue = []
-    for (var i = 0; i < apps.length; i++) queue.push(apps[i].id)
-    panel.updateAllQueue = queue
+    var ids = []
+    for (var i = 0; i < apps.length; i++) ids.push(String(apps[i].id))
+    panel.updateAllBatch = ids
+    panel.updateAllQueue = ids.slice()
     pumpUpdateAll()
   }
 
@@ -108,6 +111,7 @@ Item {
     var id = String(panel.updateAllQueue.shift())
     var item = panel.modelApi.findItem(id)
     if (!item) {
+      panel.clearBatchApp(id)
       pumpUpdateAll()
       return
     }
@@ -141,7 +145,13 @@ Item {
       return
     }
     panel.modelApi.clearError()
-    panel.modelApi.setStatus(panel.modelApi.formatCount(item.name, panel.strings.updating))
+    // The batch owns the banner while it is in flight: its lines go through
+    // setBatchStatus so endBatchProgress() can dismiss exactly the line the
+    // batch left, never a line another flow owns.
+    var inBatch = panel.updateAllBatch.indexOf(String(item.id)) !== -1
+    var spawnText = panel.modelApi.formatCount(item.name, panel.strings.updating)
+    if (inBatch) panel.modelApi.setBatchStatus(spawnText)
+    else panel.modelApi.setStatus(spawnText)
     panel.syncFromModel()
     var args = ["--update", item.id, "--yes", "--json", "--async"]
     if (killRunning === true) args.push("--kill-running")
@@ -161,13 +171,16 @@ Item {
           panel.modelApi.adoptJobDecision(item.id,
             JobDocs.provisionalActiveDecision(item.id))
         } else {
-          // job-started is the only success shape --async reports.
+          // job-started is the only success shape --async reports. The
+          // app will never produce a job document: the batch loses it.
+          panel.clearBatchApp(item.id)
           panel.modelApi.setError(panel.modelApi.appErrorBanner(item.name,
             panel.strings.backendFailed + " (update)"), item.id)
         }
       } else {
         // Refusals arrive as error documents; the backend's own message
-        // surfaces verbatim.
+        // surfaces verbatim. No job document will ever arrive either.
+        panel.clearBatchApp(item.id)
         panel.reportFailure(result, "update", item)
       }
       panel.syncFromModel()
@@ -192,22 +205,19 @@ Item {
   Process {
     id: updateSpawnProc
     command: []
-    stdout: StdioCollector {
-      id: updateSpawnStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(panel.updateSpawnCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(panel.updateSpawnCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: updateSpawnStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(panel.updateSpawnCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(panel.updateSpawnCtx, "stderr", line) }
     }
     // Proof of spawn: separates "python3 missing" (never started) from
     // "ran and failed" in the failure reporting.
     onStarted: Backend.markStarted(panel.updateSpawnCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(panel.updateSpawnCtx, exitCode, updateSpawnStdout.text, updateSpawnStderr.text)
+      var ctx = panel.updateSpawnCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 

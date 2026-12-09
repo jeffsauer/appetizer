@@ -45,9 +45,12 @@ export function run() {
       corruptPanel.parseError !== "" && corruptPanel.decision.state === "interrupted"
       && corruptPanel.heartbeat === 0)
     const donePanel = JobDocs.adoptDocumentForPanel(cap("job-done-updated.json"), true, Date.now())
+    // The regenerated real capture carries total_bytes: null (the declared
+    // size is unknown by the time the terminal rewrite happens); the
+    // normalization coerces null to 0, and 0 fails the bytesSane gate.
     check("adoptDocumentForPanel leaves the done decision intact",
       donePanel.decision.state === "done" && donePanel.decision.progress === 1
-      && donePanel.decision.totalBytes === 106
+      && donePanel.decision.totalBytes === 0
       && donePanel.decision.downloadedBytes === 10996216)
 
     // provisionalActiveDecision: the pre-first-write view a job-started

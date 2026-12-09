@@ -21,7 +21,7 @@ import os
 
 from .. import constants, settings
 from ..provider import AppImageListElement, AppImageUpdateLogic
-from .envelope import (EXIT_OK, OperationError, _print_json,
+from .envelope import (EXIT_OK, OperationError, _emit_progress, _print_json,
                        _reject_unknown_options, appimage_provider)
 from .verify_menu import (duplicates_for_mutation, icons_for_menu,
                          icons_message, icon_errors, refresh_menu_names)
@@ -121,6 +121,14 @@ def cmd_sync(args: list) -> int:
     _reject_unknown_options(args, {'--json'})
     json_output = '--json' in args
 
+    # Per-app progress documents: the refresh flow shows which AppImage is
+    # in progress. Plain runs emit nothing; the final document is unchanged
+    # and still last.
+    def _progress(phase, **fields):
+        if not json_output:
+            return
+        _emit_progress(phase, **fields)
+
     _remove_stale_sentinel()
 
     folder, candidates = _folder_appimages()
@@ -151,6 +159,7 @@ def cmd_sync(args: list) -> int:
             el = _scanned_element(path)
             el.update_logic = AppImageUpdateLogic.KEEP
             appimage_provider.refresh_data(el)
+            _progress('integrating', name=el.name or os.path.basename(path))
             appimage_provider.install_file(el, in_place=True,
                                            reserved=reserved)
             integrated.append({
@@ -165,14 +174,16 @@ def cmd_sync(args: list) -> int:
     # Additive, best-effort: every plugin-owned entry is verified against
     # its AppImage — a missing or refused icon is restored and the .desktop
     # Icon rewritten. Never gates the rest of the pass and never fails the
-    # sync.
-    icons = icons_for_menu()
+    # sync. The icon pass streams one line per entry, right before that
+    # entry is checked, so the refresh flow's banner walks the apps.
+    icons = icons_for_menu(progress=_progress)
 
     # Every installed menu entry's Name is rewritten to match the
     # include_version_in_menu setting — the menu must show the version
     # suffix (or none) the saved setting asks for, for ALL the AppImages
-    # the menu carries, not just the freshly integrated ones.
-    names = refresh_menu_names()
+    # the menu carries, not just the freshly integrated ones. One line per
+    # entry, right before it is rewritten.
+    names = refresh_menu_names(progress=_progress)
 
     doc = {
         'schema_version': constants.JSON_SCHEMA_VERSION,

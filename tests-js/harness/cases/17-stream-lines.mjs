@@ -1,9 +1,10 @@
 // ---- Ticket #59: the panel bridge reads backend stdout line by line --------
-// feedStream dispatches complete stdout lines (newline stripped, partials
-// buffered) to run()'s options.onStdoutLine; the producer-side cap and
-// overflow kill are unchanged. Model's document parsers pick the LAST
-// complete valid document from an NDJSON stream, so progress lines ahead
-// of the result cannot break result parsing.
+// SplitParser dispatches COMPLETE stdout lines (trailing newline stripped,
+// partials buffered by the parser itself); Backend.feedLine dispatches each
+// one to run()'s options.onStdoutLine, reassembles the stream text handleExit
+// re-parses, and keeps the producer-side cap + overflow kill. Model's
+// document parsers pick the LAST complete valid document from an NDJSON
+// stream, so progress lines ahead of the result cannot break result parsing.
 
 import { Backend, Model, check } from "../core.mjs"
 import { fakeProc, fakeTimer } from "../fakes.mjs"
@@ -12,25 +13,27 @@ export function run() {
   const timer = fakeTimer()
   const onDone = () => {}
 
-  // line reader: complete lines only, trailing newline stripped
+  // line reader: a complete line is dispatched to onStdoutLine immediately,
+  // and reassembled into stdoutText for handleExit. SplitParser only ever
+  // hands complete lines (it buffers partials itself), so nothing here is
+  // buffered or re-joined on the way in.
   {
     const proc = fakeProc()
     let lines = []
     const ctx = Backend.run(proc, timer, ["python3", "main.py"], ["--json"],
       { onStdoutLine: (l) => lines.push(l) }, onDone)
-    Backend.feedStream(ctx, "stdout", '{"event":"progress"')
-    check("no line until newline", lines.length === 0, JSON.stringify(lines))
-    Backend.feedStream(ctx, "stdout", "}\n{\"event\":\"d")
-    check("split line dispatched once complete", lines.length === 1
+    Backend.feedLine(ctx, "stdout", '{"event":"progress"}')
+    check("complete line dispatched once", lines.length === 1
       && lines[0] === '{"event":"progress"}', JSON.stringify(lines))
-    Backend.feedStream(ctx, "stdout", "one\"}\n")
-    check("split line dispatched once complete", lines.length === 2
+    Backend.feedLine(ctx, "stdout", '{"event":"done"}')
+    check("second complete line dispatched", lines.length === 2
       && lines[1] === '{"event":"done"}', JSON.stringify(lines))
-    Backend.feedStream(ctx, "stdout", "\n")
+    Backend.feedLine(ctx, "stdout", "")
     check("empty line dispatched", lines.length === 3 && lines[2] === "",
       JSON.stringify(lines))
-    Backend.feedStream(ctx, "stdout", "trailing-partial")
-    check("partial tail stays buffered", lines.length === 3, JSON.stringify(lines))
+    check("stdoutText reassembled with trailing newlines",
+      ctx.stdoutText === '{"event":"progress"}\n{"event":"done"}\n\n',
+      ctx.stdoutText)
   }
 
   // no reader attached: a caller without onStdoutLine is unaffected
@@ -38,9 +41,9 @@ export function run() {
     const proc = fakeProc()
     const ctx = Backend.run(proc, timer, ["python3"], [], {}, onDone)
     let threw = false
-    try { Backend.feedStream(ctx, "stdout", "no reader here\n") } catch (e) { threw = true }
-    check("feedStream without reader unaffected", threw === false
-      && ctx.stdoutLen === 15, JSON.stringify(ctx))
+    try { Backend.feedLine(ctx, "stdout", "no reader here") } catch (e) { threw = true }
+    check("feedLine without reader unaffected", threw === false
+      && ctx.stdoutLen === 15 && ctx.stdoutText === "no reader here\n", JSON.stringify(ctx))
   }
 
   // cap accounting + overflow kill keep working with a reader attached
@@ -49,10 +52,10 @@ export function run() {
     let lines = []
     const ctx = Backend.run(proc, timer, ["python3"], [],
       { maxStreamChars: 15, onStdoutLine: (l) => lines.push(l) }, onDone)
-    Backend.feedStream(ctx, "stdout", "aaaaaaaaaa\n")
+    Backend.feedLine(ctx, "stdout", "aaaaaaaaaa") // 10 + newline = 11, under the cap
     check("reader under cap no kill", ctx.overflow === false
       && proc.killCount === 0 && lines.length === 1, JSON.stringify(ctx))
-    Backend.feedStream(ctx, "stdout", "bbbb\n")
+    Backend.feedLine(ctx, "stdout", "bbbb") // 11 + 5 = 16 > cap 15
     check("reader past cap kills once + stops watchdog", ctx.overflow === true
       && proc.killCount === 1 && proc.running === false && timer.stopped === true
       && lines.length === 2, JSON.stringify(ctx))

@@ -60,9 +60,6 @@ Panel {
   // death, so the verdict comes from the first listing that STARTED after
   // the click (one already in flight has a pre-spawn ps snapshot). The
   // fuse2 hint rides the banner only when that same listing says "missing".
-  // Status notices fade after this long (matching the backend's desktop
-  // notification expire time); errors never auto-hide.
-  readonly property int statusTimeoutMs: 5000
 
   // ---- background update jobs ----------------------------------------------
   // Row update state is derived from the backend's on-disk job documents:
@@ -115,6 +112,12 @@ Panel {
   readonly property var updateAllSummary: Model.updateAllSummary(root.updateAllApps)
   // The ids whose background job still has to be spawned.
   property var updateAllQueue: []
+  // The pinned "Update all" batch: every app the current batch spawned or
+  // will spawn, until each has reached a terminal state. Owns the banner
+  // for the batch's whole life — the panel clears the banner when the last
+  // app settles. Session-only: closing the panel without the batch finishing
+  // kills the session with it (the jobs themselves keep running).
+  property var updateAllBatch: []
 
   // Current Backend.run context (null while idle); the Process and Timer
   // signal handlers feed it back into lib/Backend.js.
@@ -157,6 +160,7 @@ Panel {
   property bool busyPick: false
   property bool busyRemove: false
   property bool busyUpdates: false
+  property bool busySync: false
   property string lastError: ""
   property string statusText: ""
   property var unsubscribe: null
@@ -352,6 +356,7 @@ Panel {
     busyPick = ops.busy.pick
     busyRemove = ops.busy.remove
     busyUpdates = ops.busy.updates
+    busySync = ops.busy.sync === true
     var mirrors = {}
     for (var id in Model.state.jobStates) {
       mirrors[id] = Model.state.jobStates[id].decision
@@ -510,6 +515,9 @@ Panel {
   function stopPythonRecovery() { return pythonCtl.stopRecoveryPoll() }
 
   function refresh() {
+    // A sync owns the whole screen: its progress line must not be wiped by a
+    // bare listing's job-adoption or a launch verdict settling mid-run.
+    if (Model.state.busy.sync) return
     if (Model.state.busy.list) return
     if (Model.state.mockMode) return
     // Probe-confirmed missing python3: every call would just spawn-fail;
@@ -561,8 +569,7 @@ Panel {
   // does once at startup, so the panel and the bar's installed/update counts
   // both sync from the store. The cheap bare listing stays the default for
   // every other refresh path (post-launch settle, the running poll, the
-  // shell's IPC refresh) — those are not relaunch commands. A dev checkout
-  // without the service injected degrades to the bare listing.
+  // shell's IPC refresh) — those are not relaunch commands.
   function refreshPlugin() {
     if (Model.state.busy.list || Model.state.mockMode) return
     // Probe-confirmed missing python3: same rule as the bare listing.
@@ -573,8 +580,29 @@ Panel {
       return
     }
     if (service && typeof service.runStartupSync === "function") {
-      service.runStartupSync()
+      // The banner names the AppImage being refreshed once the sync
+      // streams per-file progress; the generic line covers the window
+      // before the first document arrives. When a sync is already running
+      // the banner already carries its progress line, so the click leaves
+      // the line alone.
+      if (!Model.state.busy.sync) {
+        Model.setStatus(strings.refreshingGeneric)
+        syncFromModel()
+      }
+      // Sync first, then re-list: the bare listing runs as the sync's own
+      // completion callback, so no second operation races it. The panel
+      // may have been destroyed by the time it lands (reload, close) — the
+      // guard keeps a dead panel from being touched.
+      service.runStartupSync(function() {
+        try {
+          root.refresh()
+        } catch (e) {
+          console.warn("appetizer refresh: chained re-list skipped:", e)
+        }
+      })
+      return
     }
+    // A dev checkout without the service injected degrades to the bare listing.
     refresh()
   }
 
@@ -736,23 +764,25 @@ Panel {
     Model.clearError()
     Model.setStatus(strings.checkingUpdates)
     syncFromModel()
-    callBackend(["--list-updates", "--json"], { timeoutMs: checkTimeoutMs }, function(result) {
-      Model.releaseUpdateCheck("panel")
-      if (result.ok) {
-        var parsed = Model.parseUpdatesJson(result.stdout)
-        if (parsed.ok) {
-          Model.applyUpdates(parsed.updates)
-          Model.setStatus(parsed.updates.length > 0
-            ? Model.formatCount(parsed.updates.length, strings.updatesAvailable)
-            : strings.updatesNone)
+    callBackend(["--list-updates", "--json"],
+      { timeoutMs: checkTimeoutMs, onStdoutLine: Model.noteCheckProgress },
+      function(result) {
+        Model.releaseUpdateCheck("panel")
+        if (result.ok) {
+          var parsed = Model.parseUpdatesJson(result.stdout)
+          if (parsed.ok) {
+            Model.applyUpdates(parsed.updates)
+            Model.setStatus(parsed.updates.length > 0
+              ? Model.formatCount(parsed.updates.length, strings.updatesAvailable)
+              : strings.updatesNone)
+          } else {
+            Model.setError(parsed.error)
+          }
         } else {
-          Model.setError(parsed.error)
+          reportFailure(result, "list-updates")
         }
-      } else {
-        reportFailure(result, "list-updates")
-      }
-      syncFromModel()
-    })
+        syncFromModel()
+      })
   }
 
   // Delegating wrappers: the update / force-quit / update-all cluster lives
@@ -760,6 +790,25 @@ Panel {
   function requestUpdate(item) { return updatesCtl.requestUpdate(item) }
   function dismissForceQuit() { return updatesCtl.dismissForceQuit() }
   function confirmForceQuit() { return updatesCtl.confirmForceQuit() }
+  // Remove an app from the in-flight batch. When the last app settles, the
+  // batch's own banner dies with it (guarded like the sync's: never a status
+  // owned by a concurrent flow). The caller may run any other bookkeeping
+  // first; this only touches the batch and the banner.
+  function clearBatchApp(id) {
+    var batch = root.updateAllBatch
+    if (!batch || batch.length === 0) return
+    var sid = String(id || "")
+    var kept = []
+    for (var i = 0; i < batch.length; i++) {
+      if (String(batch[i]) !== sid) kept.push(batch[i])
+    }
+    if (kept.length === batch.length) return
+    root.updateAllBatch = kept
+    if (kept.length > 0) return
+    root.updateAllBatch = []
+    Model.endBatchProgress()
+  }
+
   function requestUpdateAll() { return updatesCtl.requestUpdateAll() }
   function dismissUpdateAll() { return updatesCtl.dismissUpdateAll() }
   function confirmUpdateAll() { return updatesCtl.confirmUpdateAll() }
@@ -788,25 +837,26 @@ Panel {
     if (Model.state.busy.remove) return
     Model.setBusy("remove", true)
     syncFromModel()
-    callBackend(["--clean-menu", "--yes", "--json"], null, function(result) {
-      Model.setBusy("remove", false)
-      if (result.ok) {
-        var action = Model.parseActionJson(result.stdout)
-        if (action.result === "cleaned" || action.result === "nothing"
-            || action.result === "skipped") {
-          Model.clearError()
-          if (action.message !== "") Model.setStatus(action.message)
-          // The backend's own scan rides this document — adopt it.
-          if (action.duplicates) Model.setDuplicates(action.duplicates)
+    callBackend(["--clean-menu", "--yes", "--json"],
+      { onStdoutLine: Model.noteCleanProgress }, function(result) {
+        Model.setBusy("remove", false)
+        if (result.ok) {
+          var action = Model.parseActionJson(result.stdout)
+          if (action.result === "cleaned" || action.result === "nothing"
+              || action.result === "skipped") {
+            Model.clearError()
+            if (action.message !== "") Model.setStatus(action.message)
+            // The backend's own scan rides this document — adopt it.
+            if (action.duplicates) Model.setDuplicates(action.duplicates)
+          } else {
+            reportFailure(result, "clean-menu")
+          }
         } else {
           reportFailure(result, "clean-menu")
         }
-      } else {
-        reportFailure(result, "clean-menu")
-      }
-      syncFromModel()
-      refresh()
-    })
+        syncFromModel()
+        refresh()
+      })
   }
 
   // Delegating wrappers: the background-job cluster lives in PanelJobs.qml.
@@ -1055,13 +1105,11 @@ Panel {
   // In-panel notices (status line and error banner) are VISIT-scoped, not
   // store-scoped (reported 2026-11-20): the store outlives this QML object,
   // so a notice left showing at close was re-mirrored on every reopen.
-  // Worse for a status line — its auto-hide timer dies with the panel, so it
-  // could never clear itself and came back on every visit. Both are
-  // dismissed when the panel closes; the destruction path calls this before
-  // it raises its own integrateInterrupted notice, which is deliberately
-  // later.
+  // Both notices die with the visit — there is no auto-clear window any
+  // more — so they are dismissed when the panel closes; the destruction
+  // path calls this before it raises its own integrateInterrupted notice,
+  // which is deliberately later.
   function dismissNotices() {
-    statusTimer.stop()
     if (Model.state.status === "" && Model.state.lastError === "") return
     Model.clearStatus()
     Model.clearError()
@@ -1128,22 +1176,19 @@ Panel {
   Process {
     id: backendProc
     command: []
-    stdout: StdioCollector {
-      id: backendStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.runCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.runCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: backendStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.runCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.runCtx, "stderr", line) }
     }
     // Proof of spawn: separates "python3 missing" (never started) from
     // "ran and failed" in the failure reporting above.
     onStarted: Backend.markStarted(root.runCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.runCtx, exitCode, backendStdout.text, backendStderr.text)
+      var ctx = root.runCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 
@@ -1178,23 +1223,10 @@ Panel {
     id: runningPollTimer
     interval: 10000
     repeat: true
-    running: root.opened && !root.busyList && !root.busyIntegrate && !root.busyRemove
+    running: root.opened && !root.busyList && !root.busySync && !root.busyIntegrate && !root.busyRemove
       && !root.busyUpdates && !root.busyPick && !root.jobsBusy
       && !root.settingsBusy && !root.sourceBusy
     onTriggered: root.refresh()
-  }
-
-  // Status notices only: clears the accent banner after statusTimeoutMs.
-  // Errors bypass this timer entirely (see onStatusTextChanged below) and
-  // stay until the Dismiss button.
-  Timer {
-    id: statusTimer
-    interval: root.statusTimeoutMs
-    repeat: false
-    onTriggered: {
-      Model.clearStatus()
-      root.syncFromModel()
-    }
   }
 
   IpcHandler {
@@ -1474,22 +1506,7 @@ Panel {
                 font.pixelSize: Style.font.bodySmall
                 wrapMode: Text.WordWrap
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - dismissButton.width - Style.spacing.sm
-              }
-
-              Button {
-                id: dismissButton
-                text: root.strings.dismiss
-                anchors.verticalCenter: parent.verticalCenter
-                foreground: root.foreground
-                accent: Color.accent
-                fontFamily: root.fontFamily
-                fontSize: Style.font.caption
-                implicitHeight: root.controlHeight
-                onClicked: {
-                  Model.clearError()
-                  Model.clearStatus()
-                }
+                width: parent.width
               }
             }
           }
@@ -1810,13 +1827,4 @@ Panel {
 
 
   onIntegrateRequested: openPicker()
-
-  // JS-library state carries no property notifications, so statusText is
-  // mirrored by syncFromModel — this observer is the panel's one hook on
-  // it. A fresh status (with no error showing) arms the auto-hide window;
-  // the status emptying again or an error taking over the banner stops it.
-  onStatusTextChanged: {
-    if (root.statusText !== "" && root.lastError === "") statusTimer.restart()
-    else statusTimer.stop()
-  }
 }

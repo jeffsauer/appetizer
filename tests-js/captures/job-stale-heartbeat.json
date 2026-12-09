@@ -2,14 +2,14 @@
   "desktop_id": "fakeapp.desktop",
   "downloaded_bytes": 4805925,
   "error": null,
-  "heartbeat": 1792500180.9096704,
+  "heartbeat": 1796842011.1844125,
   "message": "downloading update",
   "new_version": null,
   "phase": "downloading",
-  "pid": 3432883,
+  "pid": 2266174,
   "progress": 0.42,
   "schema_version": 1,
-  "started": 1792500480.9082832,
+  "started": 1796842311.1838343,
   "status": null,
   "total_bytes": 11442680
 }

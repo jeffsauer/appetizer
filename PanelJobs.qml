@@ -84,6 +84,10 @@ Item {
     }
     panel.jobStartGraces[id] = 0
     panel.modelApi.adoptJobDecision(id, parsed.decision)
+    // A missing document settles the batch: the app will never reach a
+    // terminal state of its own, so it leaves the batch (guarded to the
+    // batch only — rows get their own idle rendering).
+    if (parsed.decision.state === "idle") panel.clearBatchApp(id)
     panel.syncFromModel()
     var entry = panel.modelApi.jobEntry(id)
     surfaceJobOutcome(id, parsed, entry ? entry.consumed : 0)
@@ -95,29 +99,57 @@ Item {
   function surfaceJobOutcome(id, parsed, consumed) {
     var d = parsed.decision
     if (d.state === "active" || d.state === "idle") return
+    // The batch settles even when the banner is suppressed or a re-read
+    // would otherwise swallow the outcome: a terminal document is a terminal
+    // document. The publish below still runs the banner path — the dismissal
+    // happens once, at the tail, after the banner is up.
+    // A sync owns the banner: its per-app progress line must never be torn
+    // down by a job outcome that happens to surface mid-run. The row's own
+    // state still renders from jobStates; only the status line is suppressed.
+    if (panel.busySync) {
+      panel.clearBatchApp(id)
+      return
+    }
     var seen = parsed.heartbeat > 0
       ? consumed === parsed.heartbeat : consumed === -1
-    if (seen) return
+    if (seen) {
+      panel.clearBatchApp(id)
+      return
+    }
     panel.modelApi.markJobConsumed(
       id, parsed.heartbeat > 0 ? parsed.heartbeat : -1)
+    // The batch publishes its lines through the batch memo so the dismissal
+    // at the end of the batch never touches a line another flow owns.
+    function publishStatus(text) {
+      if (text === "") return
+      if (panel.updateAllBatch.indexOf(String(id)) !== -1)
+        panel.modelApi.setBatchStatus(text)
+      else
+        panel.modelApi.setStatus(text)
+    }
+    // The AppImage's embedded name for the done banner (the store is the
+    // one source that still knows the name after the update).
+    function batchAppName() {
+      var item = panel.modelApi.findItem(id)
+      return item && item.name !== "" ? item.name : ""
+    }
     if (d.state === "done") {
       // This app reached an outcome, so an older error about it is spent.
       panel.modelApi.noteOutcome(id)
       // "updated" changed the AppImage (and its desktop entry's version):
       // re-list so names, versions and manager columns stay truthful.
       if (d.status === "updated") {
-        panel.modelApi.setStatus(panel.modelApi.jobDoneBanner(d, ""))
+        publishStatus(panel.modelApi.jobDoneBanner(d, "", batchAppName()))
         // The scan rides the terminal job document: adopt it.
         if (d.duplicates) panel.modelApi.setDuplicates(d.duplicates)
         panel.refresh()
       } else if (d.status === "up-to-date") {
-        panel.modelApi.setStatus(
-          panel.modelApi.jobDoneBanner(d, panel.strings.upToDate))
+        publishStatus(panel.modelApi.jobDoneBanner(d, panel.strings.upToDate,
+          batchAppName()))
       } else if (d.status === "skipped-running") {
-        panel.modelApi.setStatus(
-          d.message !== "" ? d.message : panel.strings.skippedRunning)
+        publishStatus(d.message !== "" ? d.message : panel.strings.skippedRunning)
       } else if (d.message !== "") {
-        panel.modelApi.setStatus(d.message)
+        publishStatus(d.message)
       }
     } else if (d.state === "error") {
       // The error line also carries the closed-app clause when the job
@@ -127,6 +159,10 @@ Item {
     } else { // interrupted: dead updater or a heartbeat stale past 120 s
       panel.modelApi.setError(panel.strings.jobInterrupted, id)
     }
+    // The batch settles now — every app it owned has reached a terminal
+    // state, so its banner dies. The dismissal is guarded (never a line
+    // owned by a concurrent flow) and the removal is idempotent.
+    panel.clearBatchApp(id)
     panel.syncFromModel()
   }
 

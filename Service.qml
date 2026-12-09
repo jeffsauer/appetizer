@@ -55,6 +55,11 @@ Item {
   property var settingsCtx: null
   property var listCtx: null
   property var syncCtx: null
+  // Callbacks the panel asked to run once the sync completes (the refresh
+  // button chains its bare re-list to the sync's completion). A click while
+  // a sync is already running queues onto the running one instead of
+  // starting a second one beside it.
+  property var completionCallbacks: []
 
   // False until the first --settings answer lands; guards the revision
   // subscription so the startup write doesn't double-schedule.
@@ -233,12 +238,26 @@ Item {
   // swallow them silently. Never blocks startup.
   // A sync is one operation: a click on the panel's refresh button must
   // never start a second one beside a running one.
-  function runStartupSync() {
-    if (syncCtx) return
+  function runStartupSync(onComplete) {
+    // A sync is one operation: a click on the panel's refresh button must
+    // never start a second one beside a running one. Queue the caller's
+    // completion callback for the running sync instead.
+    if (syncCtx) {
+      if (typeof onComplete === "function") completionCallbacks.push(onComplete)
+      return
+    }
+    Model.setBusy("sync", true)
     var ctx = Backend.run(syncProc, syncTimer, backendCommand,
-      ["--sync", "--json"], { timeoutMs: syncTimeoutMs },
+      ["--sync", "--json"],
+      { timeoutMs: syncTimeoutMs, onStdoutLine: Model.noteSyncProgress },
       function(result) {
         syncCtx = null
+        // The run is over: its progress line dies with it (guarded so a
+        // concurrent flow's status is never clobbered).
+        Model.endSyncProgress()
+        // The flag dies with the run: the panel's chained bare re-list and
+        // its own completion callback both run only after it.
+        Model.setBusy("sync", false)
         if (result.ok) {
           var parsed = Model.parseSyncJson(result.stdout)
           if (parsed.ok && parsed.summary) {
@@ -309,6 +328,16 @@ Item {
         } else {
           console.warn("appetizer service: startup sync failed:",
             result.error, Backend.elide(result.stderr || result.stdout))
+        }
+        // The run is over: fire the callbacks the panel asked to run once
+        // it completed (the refresh button's bare re-list). Each is guarded
+        // so one bad callback cannot strand the rest.
+        var pending = completionCallbacks
+        completionCallbacks = []
+        for (var i = 0; i < pending.length; i++) {
+          try { pending[i]() } catch (e) {
+            console.warn("appetizer service: sync completion callback:", e)
+          }
         }
       })
     syncCtx = ctx && ctx.active ? ctx : null
@@ -500,25 +529,27 @@ Item {
     startupTimer.stop()
     checkTimer.stop()
     notifyTimer.stop()
+    // A dying service dies with its sync: the flag is engine-wide and must
+    // not outlive the run that set it, and the chained panel callbacks it
+    // held die with it.
+    Model.setBusy("sync", false)
+    completionCallbacks = []
   }
 
   Process {
     id: fetchProc
     command: []
-    stdout: StdioCollector {
-      id: fetchStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.fetchCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.fetchCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: fetchStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.fetchCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.fetchCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(root.fetchCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.fetchCtx, exitCode, fetchStdout.text, fetchStderr.text)
+      var ctx = root.fetchCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 
@@ -531,20 +562,17 @@ Item {
   Process {
     id: settingsProc
     command: []
-    stdout: StdioCollector {
-      id: settingsStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.settingsCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.settingsCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: settingsStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.settingsCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.settingsCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(root.settingsCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.settingsCtx, exitCode, settingsStdout.text, settingsStderr.text)
+      var ctx = root.settingsCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 
@@ -558,20 +586,17 @@ Item {
   Process {
     id: listProc
     command: []
-    stdout: StdioCollector {
-      id: listStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.listCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.listCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: listStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.listCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.listCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(root.listCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.listCtx, exitCode, listStdout.text, listStderr.text)
+      var ctx = root.listCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 
@@ -586,20 +611,17 @@ Item {
   Process {
     id: syncProc
     command: []
-    stdout: StdioCollector {
-      id: syncStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.syncCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.syncCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: syncStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.syncCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.syncCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(root.syncCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.syncCtx, exitCode, syncStdout.text, syncStderr.text)
+      var ctx = root.syncCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 
@@ -625,20 +647,17 @@ Item {
   Process {
     id: notifyProc
     command: []
-    stdout: StdioCollector {
-      id: notifyStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.notifyCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.notifyCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: notifyStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.notifyCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.notifyCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(root.notifyCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.notifyCtx, exitCode, notifyStdout.text, notifyStderr.text)
+      var ctx = root.notifyCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 

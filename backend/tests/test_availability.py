@@ -13,6 +13,14 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase, FixtureHTTPServer
 
+
+def _last_json(out):
+    """The result document of a --json run: the last stdout line.
+    A --json sync also emits progress documents ahead of it, so callers
+    read the last line, never the whole stream."""
+    return json.loads(out.splitlines()[-1])
+
+
 from appetizer import cli, net, settings, updaters
 from appetizer.ini_config import Config
 from appetizer.updaters import (CodebergUpdater, ForgejoUpdater,
@@ -132,15 +140,49 @@ class AvailabilityCliTests(LoopbackCliTestCase):
         with mock.patch.object(net, 'check_internet', return_value=True):
             out, err, code = self.run_cmd(cli.cmd_list_updates, ['--json'])
         self.assertEqual(code, 0, err)
-        app = json.loads(out)['updates'][0]
+        app = _last_json(out)['updates'][0]
         self.assertEqual(app['verification'], 'size')
         self.assertIs(app['installable'], False)
+
+    def test_checking_progress_documents_precede_the_result(self):
+        self._app_with_source({'/f.appimage': (200, {}, b'B' * 5000)})
+        with mock.patch.object(net, 'check_internet', return_value=True):
+            out, err, code = self.run_cmd(cli.cmd_list_updates, ['--json'])
+        self.assertEqual(code, 0, err)
+        docs = [json.loads(line) for line in out.splitlines() if line.strip()]
+        progress = [d for d in docs if d.get('event') == 'progress']
+        self.assertEqual([d['phase'] for d in progress], ['checking'])
+        self.assertEqual(progress[0]['name'], 'Fake App')
+        for doc in docs:
+            self.assertEqual(doc['schema_version'], 1)
+        # the result document is unchanged and still last
+        self.assertNotIn('event', docs[-1])
+        self.assertEqual(docs[-1]['updates'][0]['name'], 'Fake App')
+
+    def test_plain_list_updates_emits_no_progress_documents(self):
+        self._app_with_source({'/f.appimage': (200, {}, b'B' * 5000)})
+        with mock.patch.object(net, 'check_internet', return_value=True):
+            out, err, code = self.run_cmd(cli.cmd_list_updates, [])
+        self.assertEqual(code, 0, err)
+        for line in out.splitlines():
+            self.assertFalse(line.startswith('{'))
+
+    def test_fetch_updates_stays_silent(self):
+        # The service's background sweep streams no per-app documents:
+        # only --list-updates speaks the progress stream.
+        self._app_with_source({'/f.appimage': (200, {}, b'B' * 5000)})
+        with mock.patch.object(net, 'check_internet', return_value=True):
+            out, err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
+        self.assertEqual(code, 0, err)
+        docs = [json.loads(line) for line in out.splitlines() if line.strip()]
+        self.assertEqual([d for d in docs if d.get('event') == 'progress'], [])
+        self.assertNotIn('event', docs[-1])
 
     def test_a_listing_without_a_check_reports_no_verdict(self):
         self.install_fake_app()
         out, err, code = self.run_cmd(cli.cmd_list_installed, ['--json'])
         self.assertEqual(code, 0, err)
-        app = json.loads(out)['installed'][0]
+        app = _last_json(out)['installed'][0]
         self.assertEqual(app['verification'], 'none')
         self.assertIsNone(app['installable'])
 
@@ -150,7 +192,7 @@ class AvailabilityCliTests(LoopbackCliTestCase):
         el, _server = self._app_with_source({'/f.appimage': (200, {}, b'B' * 5000)})
         with mock.patch.object(net, 'check_internet', return_value=True):
             out, _err, _code = self.run_cmd(cli.cmd_list_updates, ['--json'])
-        self.assertIs(json.loads(out)['updates'][0]['installable'], False)
+        self.assertIs(_last_json(out)['updates'][0]['installable'], False)
 
         manager = cli.UpdateManagerChecker.check_url_for_app(el)
         with self.assertRaises(Exception) as caught:
@@ -236,7 +278,7 @@ class UpdateStateMergeTests(LoopbackCliTestCase):
                 mock.patch.object(cli, 'run_command', sent):
             out, _err, code = self.run_cmd(cli.cmd_fetch_updates, ['--json'])
         self.assertEqual(code, 0)
-        self.assertFalse(json.loads(out)['notified'])
+        self.assertFalse(_last_json(out)['notified'])
         self.assertEqual(sent.call_count, 0)
 
     def test_entries_for_uninstalled_apps_are_dropped(self):

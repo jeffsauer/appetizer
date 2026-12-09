@@ -26,6 +26,13 @@ from appetizer import launch
 from appetizer.constants import backend_dir
 
 
+def _last_json(out):
+    """The result document of a --json run: the last stdout line.
+    A --json sync/clean-menu also emits progress documents ahead of it,
+    so callers read the last line, never the whole stream."""
+    return json.loads(out.splitlines()[-1])
+
+
 class VerifyMenuCliTests(FakeXDGTestCase):
     def setUp(self):
         super().setUp()
@@ -56,7 +63,7 @@ class VerifyMenuCliTests(FakeXDGTestCase):
     def _scan(self):
         proc = self.run_cli('--verify-menu-entries', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        return json.loads(proc.stdout)
+        return _last_json(proc.stdout)
 
     # ---------------------------------------------------------- scan tests
 
@@ -137,7 +144,7 @@ class VerifyMenuCliTests(FakeXDGTestCase):
         shutil.rmtree(self.applications_dir)
         proc = self.run_cli('--verify-menu-entries', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'clean')
         self.assertEqual(doc['checked'], 0)
 
@@ -247,7 +254,7 @@ X-AppImage-Version=1.0
         self._recorded_entry()
         proc = self.run_cli('--remove-duplicate', 'fakeapp.desktop', '--json')
         self.assertEqual(proc.returncode, 2)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'error')
         self.assertIn('--yes', doc['error'])
         # nothing was removed
@@ -260,7 +267,7 @@ X-AppImage-Version=1.0
         proc = self.run_cli('--remove-duplicate', 'fakeapp.desktop',
                             '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'removed')
         self.assertEqual(doc['entry']['path'], desktop)
         self.assertFalse(os.path.exists(desktop))
@@ -290,7 +297,7 @@ X-AppImage-Version=1.0
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(os.path.exists(own))
         self.assertTrue(os.path.isfile(other))
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['icon_deleted'], False)
         self.assertEqual(doc['record_deleted'], False)
 
@@ -303,7 +310,7 @@ X-AppImage-Version=1.0
         proc = self.run_cli('--remove-duplicate', 'fakeapp.desktop',
                             '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'removed')
         self.assertEqual(doc['icon_deleted'], False)
         self.assertEqual(doc['record_deleted'], True)
@@ -321,7 +328,7 @@ X-AppImage-Version=1.0
             proc = self.run_cli('--remove-duplicate', 'fakeapp.desktop',
                                 '--yes', '--json')
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            doc = json.loads(proc.stdout)
+            doc = _last_json(proc.stdout)
             self.assertEqual(doc['result'], 'removed')
             self.assertEqual(doc['icon_deleted'], False)
             self.assertTrue(os.path.isfile(icon))
@@ -356,7 +363,7 @@ X-AppImage-Version=1.0
         proc = self.run_cli('--remove-duplicate', 'does-not-exist.desktop',
                             '--yes', '--json')
         self.assertNotEqual(proc.returncode, 0)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'error')
 
 
@@ -400,7 +407,7 @@ class MutationHookTests(FakeXDGTestCase):
 
         proc = self.run_cli('--remove', appimage, '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'removed')
         self.assertIn('duplicates', doc)
         self.assertEqual(doc['duplicates']['result'], 'duplicates')
@@ -418,7 +425,7 @@ class MutationHookTests(FakeXDGTestCase):
         shutil.copyfile(fixture, source)
         proc = self.run_cli('--sync', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'done')
         self.assertIn('duplicates', doc)
         self.assertEqual(doc['duplicates']['result'], 'clean')
@@ -489,7 +496,7 @@ X-AppImage-Version=1.0
         self._entry('fakeapp.desktop', 'Fake App')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'nothing')
         self.assertEqual(doc['removed'], [])
         self.assertEqual(doc['failed'], [])
@@ -503,7 +510,7 @@ X-AppImage-Version=1.0
         entry = self._entry('stale.desktop', 'Stale App', appimage)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 1)
         self.assertEqual(doc['removed'][0]['path'], entry)
@@ -511,12 +518,36 @@ X-AppImage-Version=1.0
         self.assertFalse(os.path.exists(entry))
         self.assertEqual(doc['duplicates']['result'], 'clean')
 
+    def test_cleaning_progress_documents_precede_the_result(self):
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        self._entry('stale.desktop', 'Stale App', appimage)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = [json.loads(line) for line in proc.stdout.splitlines()
+                if line.strip()]
+        progress = [d for d in docs if d.get('event') == 'progress']
+        self.assertEqual([d['phase'] for d in progress], ['cleaning'])
+        self.assertEqual(progress[0]['name'], 'Stale App')
+        for doc in docs:
+            self.assertEqual(doc['schema_version'], 1)
+        # the result document is unchanged and still last
+        self.assertNotIn('event', docs[-1])
+        self.assertEqual(docs[-1]['result'], 'cleaned')
+
+    def test_plain_cleanup_emits_no_progress_documents(self):
+        appimage = os.path.join(self.managed_dir, 'gone.appimage')
+        self._entry('stale.desktop', 'Stale App', appimage)
+        proc = self.run_cli('--clean-menu', '--yes')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for line in proc.stdout.splitlines():
+            self.assertFalse(line.startswith('{'))
+
     def test_live_entry_is_never_removed(self):
         self._appimage()
         self._entry('fakeapp.desktop', 'Fake App')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'nothing')
         self.assertTrue(os.path.isfile(
             os.path.join(self.applications_dir, 'fakeapp.desktop')))
@@ -531,7 +562,7 @@ X-AppImage-Version=1.0
         user_entry = self._entry('user-copy.desktop', 'Fake App', user_app)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 1)
         self.assertEqual(doc['removed'][0]['path'], user_entry)
@@ -554,7 +585,7 @@ X-AppImage-Version=1.0
         self._entry('two.desktop', 'Same Name', appimage)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 2)
         self.assertEqual(doc['kept'], [])
@@ -581,7 +612,7 @@ X-AppImage-Version=1.0
                                  os.path.join(self.managed_dir, 'gone-user.appimage'))
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         # the job-owned plugin entry is skipped; the unrecorded entry is removed
         self.assertEqual(len(doc['skipped']), 1)
         self.assertEqual(doc['skipped'][0]['path'], desktop)
@@ -607,7 +638,7 @@ X-AppImage-Version=1.0
         os.remove(appimage)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'skipped')
         self.assertEqual(len(doc['removed']), 0)
         self.assertEqual(len(doc['skipped']), 1)
@@ -616,14 +647,14 @@ X-AppImage-Version=1.0
     def test_json_without_yes_is_a_usage_error(self):
         proc = self.run_cli('--clean-menu', '--json')
         self.assertEqual(proc.returncode, 2)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'error')
         self.assertIn('--yes', doc['error'])
 
     def test_positional_argument_is_a_usage_error(self):
         proc = self.run_cli('--clean-menu', 'some.desktop', '--yes', '--json')
         self.assertEqual(proc.returncode, 2)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'error')
 
     def test_unknown_option_is_a_usage_error(self):
@@ -635,7 +666,7 @@ X-AppImage-Version=1.0
         entry = self._entry('stale.desktop', 'Stale App', appimage)
         proc = self.run_cli('--clean-menu', '--yes', '--json', '--delete')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['deleted_permanently'], True)
         self.assertFalse(os.path.exists(entry))
 
@@ -647,7 +678,7 @@ X-AppImage-Version=1.0
         self._entry('fakeapp.desktop', 'Fake App')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertIn('duplicates', doc)
         self.assertEqual(doc['duplicates']['result'], 'clean')
         self.assertEqual(doc['duplicates']['checked'], 1)
@@ -667,7 +698,7 @@ X-AppImage-Version=1.0
         entry = self._entry('outside.desktop', 'Outside App', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 1)
         self.assertEqual(doc['removed'][0]['path'], entry)
@@ -684,7 +715,7 @@ X-AppImage-Version=1.0
         entry = self._entry('stale-outside.desktop', 'Stale Outside', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 1)
         self.assertEqual(doc['removed'][0]['path'], entry)
@@ -699,7 +730,7 @@ X-AppImage-Version=1.0
         user_entry = self._entry('user-outside.desktop', 'Fake App', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 1)
         self.assertEqual(doc['removed'][0]['path'], user_entry)
@@ -723,7 +754,7 @@ X-AppImage-Version=1.0
         self._entry('two-outside.desktop', 'Same Name', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(len(doc['removed']), 2)
         self.assertEqual(doc['kept'], [])
@@ -843,7 +874,7 @@ X-AppImage-Version=1.0
         appimage_bytes_before = Path(appimage).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'nothing')
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'present')
@@ -870,7 +901,7 @@ X-AppImage-Version=1.0
         desktop_bytes_before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'present')
         self.assertEqual(verdict['icon_file'], icon)
@@ -888,7 +919,7 @@ X-AppImage-Version=1.0
         icon_bytes_before = Path(icon).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(doc['message'],
                          'Re-pointed 1 menu entry at its icon.')
@@ -910,7 +941,7 @@ X-AppImage-Version=1.0
         # would after an .icons wipe
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertEqual(doc['message'],
                          'Restored 1 icon from its AppImage.')
@@ -927,6 +958,18 @@ X-AppImage-Version=1.0
         # the AppImage is untouched
         self.assertEqual(Path(appimage).read_bytes(), appimage_bytes_before)
 
+    def test_icon_restore_emits_cleaning_progress(self):
+        appimage, desktop, icon = self._fixture_entry()
+        Path(icon).unlink(missing_ok=True)
+        proc = self.run_cli('--clean-menu', '--yes', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = [json.loads(line) for line in proc.stdout.splitlines()
+                if line.strip()]
+        progress = [d for d in docs if d.get('event') == 'progress']
+        self.assertEqual([d['phase'] for d in progress], ['cleaning'])
+        self.assertEqual(progress[0]['name'], 'Neovim')
+        self.assertNotIn('event', docs[-1])
+
     def test_restore_is_idempotent(self):
         appimage, desktop, icon = self._fixture_entry()
         Path(icon).unlink(missing_ok=True)
@@ -937,7 +980,7 @@ X-AppImage-Version=1.0
         # a second run sees a proved, correctly-pointed icon: nothing to do
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'nothing')
         verdict = self._verdict_for(doc, 'nvim')
         self.assertEqual(verdict['verdict'], 'present')
@@ -951,7 +994,7 @@ X-AppImage-Version=1.0
         Path(icon).write_bytes(b'not a png at all')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'nvim')
         self.assertEqual(verdict['verdict'], 'restored')
         self.assertEqual(verdict['icon_file'], icon)
@@ -970,7 +1013,7 @@ X-AppImage-Version=1.0
         entry.write_file(desktop)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'nvim')
         self.assertEqual(verdict['verdict'], 'restored')
         self.assertEqual(verdict['icon_file'], icon)
@@ -989,7 +1032,7 @@ X-AppImage-Version=1.0
         Path(icon).unlink()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
         self.assertEqual(self._desktop_icon(desktop), 'applications-other')
@@ -1010,7 +1053,7 @@ X-AppImage-Version=1.0
         Path(icon).unlink()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
@@ -1028,7 +1071,7 @@ X-AppImage-Version=1.0
         Path(icon).unlink()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
         self.assertEqual(self._desktop_icon(desktop), 'applications-other')
@@ -1049,7 +1092,7 @@ X-AppImage-Version=1.0
         desktop_bytes_before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'present')
         self.assertEqual(verdict['icon_file'], hand_icon)
@@ -1077,7 +1120,7 @@ Terminal=false
 ''')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'user')
         self.assertEqual(verdict['verdict'], 'no-icon-in-appimage')
         self.assertEqual(self._desktop_icon(desktop), 'applications-other')
@@ -1111,7 +1154,7 @@ Terminal=false
         appimage_bytes_before = Path(appimage).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'nvim')
         self.assertEqual(verdict['verdict'], 'restored')
         self.assertEqual(verdict['icon_file'], icon)
@@ -1136,7 +1179,7 @@ Terminal=false
 ''')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'marker')
         self.assertEqual(verdict['verdict'], 'skipped-user')
         self.assertTrue(os.path.isfile(desktop))
@@ -1157,7 +1200,7 @@ Terminal=false
 ''')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertFalse(os.path.exists(desktop))
         verdict = self._verdict_for(doc, 'stale')
@@ -1177,7 +1220,7 @@ Terminal=false
         desktop_bytes_before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         # the entry is not removed, not re-pointed, not restored
         self.assertEqual(doc['result'], 'skipped')
         self.assertTrue(os.path.isfile(desktop))
@@ -1327,7 +1370,7 @@ class CleanMenuEntriesTests(FakeXDGTestCase):
         appimage, desktop = self._entry_point_entry()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'cleaned')
         self.assertIn('Re-pointed 1 menu entry at the current plugin backend',
                       doc['message'])
@@ -1350,7 +1393,7 @@ class CleanMenuEntriesTests(FakeXDGTestCase):
             env_variables=['DESKTOPINTEGRATION=1', 'LIBGL_ALWAYS_SOFTWARE=1'])
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'repaired')
         new_exec = launch.entry_point_exec_text(
@@ -1380,7 +1423,7 @@ class CleanMenuEntriesTests(FakeXDGTestCase):
             actions=[('Play', action_exec)])
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'repaired')
         actions = DesktopEntry(path=desktop).Actions
@@ -1432,7 +1475,7 @@ class CleanMenuEntriesTests(FakeXDGTestCase):
         appimage, desktop = self._entry_point_entry(record=False)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'repaired')
         self.assertEqual(self._desktop_exec(desktop),
@@ -1447,7 +1490,7 @@ class CleanMenuEntriesTests(FakeXDGTestCase):
         before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'present')
         self.assertEqual(Path(desktop).read_bytes(), before)
@@ -1464,7 +1507,7 @@ class CleanMenuEntriesTests(FakeXDGTestCase):
         before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'present')
         self.assertEqual(Path(desktop).read_bytes(), before)
@@ -1490,7 +1533,7 @@ X-AppImage-Version=1.0
         before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'present')
         self.assertEqual(Path(desktop).read_bytes(), before)
@@ -1509,7 +1552,7 @@ Terminal=false
 ''')
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertFalse(os.path.exists(desktop))
         verdict = self._verdict_for(doc, 'stale')
         self.assertEqual(verdict['verdict'], 'skipped-removed')
@@ -1527,7 +1570,7 @@ Terminal=false
         before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'fakeapp')
         self.assertEqual(verdict['verdict'], 'skipped-update')
         self.assertTrue(os.path.isfile(desktop))
@@ -1547,7 +1590,7 @@ Terminal=false
         before = Path(desktop).read_bytes()
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         verdict = self._verdict_for(doc, 'marker')
         self.assertEqual(verdict['verdict'], 'skipped-user')
         self.assertEqual(Path(desktop).read_bytes(), before)
@@ -1602,7 +1645,7 @@ class RefreshMenuNamesTests(FakeXDGTestCase):
     def _refresh(self, *extra):
         proc = self.run_cli('--refresh-menu-names', '--json', *extra)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        return json.loads(proc.stdout)
+        return _last_json(proc.stdout)
 
     # ------------------------------------------------------------------ tests
 
@@ -1706,7 +1749,7 @@ class RefreshMenuNamesTests(FakeXDGTestCase):
     def test_unknown_option_is_refused(self):
         proc = self.run_cli('--refresh-menu-names', '--bogus', '--json')
         self.assertEqual(proc.returncode, 2)
-        doc = json.loads(proc.stdout)
+        doc = _last_json(proc.stdout)
         self.assertEqual(doc['result'], 'error')
 
     def test_plain_output_says_something_useful(self):

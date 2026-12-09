@@ -135,20 +135,17 @@ Item {
   Process {
     id: pythonProbeProc
     command: []
-    stdout: StdioCollector {
-      id: pythonProbeOutput
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(panel.probeCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(panel.probeCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: pythonProbeStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(panel.probeCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(panel.probeCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(panel.probeCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(panel.probeCtx, exitCode, pythonProbeOutput.text, pythonProbeStderr.text)
+      var ctx = panel.probeCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 

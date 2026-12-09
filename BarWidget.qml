@@ -202,20 +202,17 @@ BarWidget {
   Process {
     id: syncProc
     command: []
-    stdout: StdioCollector {
-      id: syncStdout
-      waitForEnd: true
-      // streamed producer-side bound (see Backend.feedStream)
-      onRead: function(data) { Backend.feedStream(root.syncCtx, "stdout", data) }
+    stdout: SplitParser {
+      // Streamed producer-side bound (see Backend.feedLine)
+      onRead: function(line) { Backend.feedLine(root.syncCtx, "stdout", line) }
     }
-    stderr: StdioCollector {
-      id: syncStderr
-      waitForEnd: true
-      onRead: function(data) { Backend.feedStream(root.syncCtx, "stderr", data) }
+    stderr: SplitParser {
+      onRead: function(line) { Backend.feedLine(root.syncCtx, "stderr", line) }
     }
     onStarted: Backend.markStarted(root.syncCtx)
     onExited: function(exitCode) {
-      Backend.handleExit(root.syncCtx, exitCode, syncStdout.text, syncStderr.text)
+      var ctx = root.syncCtx
+      Backend.handleExit(ctx, exitCode, ctx ? ctx.stdoutText : "", ctx ? ctx.stderrText : "")
     }
   }
 

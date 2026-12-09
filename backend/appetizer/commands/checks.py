@@ -20,7 +20,7 @@ from .. import constants, net, procs, settings
 from ..updaters import UpdateManagerChecker
 from ..utils import run_command
 from .envelope import (EXIT_ERROR, EXIT_OK, OperationError, UsageError,
-                       _capped_version, _make_app_json, _print_json,
+                       _capped_version, _emit_progress, _make_app_json, _print_json,
                        _print_table, _reject_unknown_options,
                        _updates_state_key, appimage_provider)
 
@@ -84,7 +84,7 @@ def _source_was_consulted(manager) -> bool:
         return False
 
 
-def _check_updates():
+def _check_updates(progress=None):
     """Every installed app's update verdict, plus the state keys of every
     installed app the walk saw.
 
@@ -94,7 +94,12 @@ def _check_updates():
 
     Returned as (element, manager, outcome) triples; `manager` is None for
     an app without an update source. Per-app errors are logged and
-    skipped so one broken source cannot hide the others."""
+    skipped so one broken source cannot hide the others.
+
+    `progress` is an optional emitter (callable, phase, **fields): the
+    caller passes it to stream one `checking` document per app that has a
+    source — the wire the refresh/check-updates panel shows. A run without
+    it stays silent."""
     outcomes = []
     installed_keys = set()
     for el in appimage_provider.list_installed():
@@ -103,6 +108,9 @@ def _check_updates():
         if not manager:
             outcomes.append((el, None, 'current'))
             continue
+
+        if progress is not None:
+            progress('checking', name=el.name or os.path.basename(el.file_path))
 
         logging.debug('checking app %s with %s', el.file_path, manager.name)
         try:
@@ -181,7 +189,15 @@ def cmd_list_updates(args: list) -> int:
             print('Internet connection not available', file=sys.stderr)
         return EXIT_ERROR
 
-    outcomes, installed_keys = _check_updates()
+    # Per-app progress documents: the check-updates panel shows which
+    # AppImage is being checked. A plain run emits nothing.
+    def _progress(phase, **fields):
+        if not json_output:
+            return
+        _emit_progress(phase, **fields)
+
+    outcomes, installed_keys = _check_updates(
+        progress=_progress if json_output else None)
     updates = [(el, manager) for el, manager, outcome in outcomes
                if outcome == 'update']
 

@@ -35,7 +35,7 @@ screen, so there is nothing to reposition. When updates are pending, the
 bar badge turns urgent and counts them.
 
 Errors are never silent: a hung backend or invalid JSON surfaces as a
-dismissible banner in the panel, and a missing `python3` swaps the panel
+banner in the panel, and a missing `python3` swaps the panel
 body for an authorized-install card (see *Install → Python dependency*).
 A launch that never comes up — checked against the process list
 shortly after the click, since a spawn either starts or dies within
@@ -45,9 +45,14 @@ one text-only line naming it as the most common cause. No command, no
 button: the hint names the library and nothing more, and a `present` or
 `unknown` probe never adds it. An unpinned launch closes the panel, so
 nothing can observe the launch afterwards and no failure is claimed.
-Status messages auto-clear after 5 s; errors stay until dismissed. A
-backend call that overruns its watchdog reports a timeout — never a
-misleading "python3 missing" hint.
+Banners persist until they are replaced or the panel closes — nothing
+auto-clears them any more, and there is no Dismiss button. The refresh,
+check-for-updates, update-all and clean-up flows name the AppImage being
+worked on while it runs. The update batch is the one flow whose banner
+does not linger: each app's done line names the AppImage ("Name updated to
+version"), and once the batch has settled the banner is dismissed — a
+concurrent flow's line is never touched. A backend call that overruns its watchdog
+reports a timeout — never a misleading "python3 missing" hint.
 
 ## Requirements
 
@@ -315,7 +320,7 @@ itself integrates nothing (and dismisses any preview of a different
 path) — the next Enter or **Integrate** press runs the preview flow
 below. A cancel is a quiet notice; a missing file chooser reports itself
 and the paste-a-path flow keeps working exactly as before. Timeout and
-dialog failures surface as dismissible banners. The result documents
+dialog failures surface as banners. The result documents
 (`picked` / `cancelled` / `unavailable`, typed `timeout` /
 `backend-failed` / `not-local` errors) are mapped defensively and
 pinned by `tests-js/parse-harness.mjs`.
@@ -586,7 +591,9 @@ close, and spawns nothing until you accept (`Enter`; `Esc` cancels).
 Accepting starts one background job per app — each with the same per-app
 claim as the row's Update button — so a running app is closed only after
 that confirmation, and an app whose source cannot prove its artifact is
-never offered.
+never offered. Each app's done line names the AppImage; the banner is
+dismissed the moment the last app settles (a failed or refused app still
+counts as settled — an error banner is the one line the batch leaves up).
 
 A running app is the one exception to that one-click flow: **Update**
 asks first, naming the app and how many processes the confirm will

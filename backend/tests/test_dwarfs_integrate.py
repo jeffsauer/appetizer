@@ -22,6 +22,14 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import FakeXDGTestCase, make_minimal_elf
+
+
+def _last_json(out):
+    """The result document of a --json run: the last stdout line.
+    A --json sync also emits progress documents ahead of it, so callers
+    read the last line, never the whole stream."""
+    return json.loads(out.splitlines()[-1])
+
 from cli_support import InProcessCliMixin
 
 from appetizer import cli, extractor
@@ -238,7 +246,7 @@ class DwarFSIntegrateCliTests(InProcessCliMixin, FakeXDGTestCase):
 
         out, err, code = self._integrate(source)
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['result'], 'integrated')
         # honest synthesized name; no version invented by the plugin
         self.assertEqual(payload['app']['name'], 'goverlay-2.0-x86_64')
@@ -283,7 +291,7 @@ class DwarFSIntegrateCliTests(InProcessCliMixin, FakeXDGTestCase):
                                'goverlay2.0x86_64.appimage')
         out, err, code = self._integrate(managed)
         self.assertEqual(code, 0, err)
-        payload = json.loads(out)
+        payload = _last_json(out)
         self.assertEqual(payload['result'], 'already-integrated')
 
 
@@ -299,7 +307,7 @@ class DwarFSSyncCliTests(InProcessCliMixin, FakeXDGTestCase):
 
         out, err, code = self.run_cmd(cli.cmd_sync, ['--json'])
         self.assertEqual(code, 0, err)
-        doc = json.loads(out)
+        doc = _last_json(out)
         self.assertEqual(doc['result'], 'done')
         self.assertEqual(doc['summary']['total'], 1)
         self.assertEqual(doc['summary']['integrated'], 1)
@@ -328,11 +336,11 @@ class DwarFSSyncCliTests(InProcessCliMixin, FakeXDGTestCase):
 
         out, err, code = self.run_cmd(cli.cmd_sync, ['--json'])
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)['summary']['integrated'], 1)
+        self.assertEqual(_last_json(out)['summary']['integrated'], 1)
 
         out, err, code = self.run_cmd(cli.cmd_sync, ['--json'])
         self.assertEqual(code, 0, err)
-        doc = json.loads(out)
+        doc = _last_json(out)
         self.assertEqual(doc['summary']['integrated'], 0)
         self.assertEqual(doc['summary']['skipped'], 1)
         self.assertEqual(doc['already_integrated'][0]['name'],
@@ -350,7 +358,7 @@ class DwarFSSyncCliTests(InProcessCliMixin, FakeXDGTestCase):
 
         out, err, code = self.run_cmd(cli.cmd_sync, ['--json'])
         self.assertEqual(code, 0, err)
-        doc = json.loads(out)
+        doc = _last_json(out)
         self.assertEqual(doc['summary']['failed'], 1)
         self.assertEqual(doc['summary']['integrated'], 0)
 

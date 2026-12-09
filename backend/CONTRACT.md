@@ -643,6 +643,22 @@ then one `removed <path>  (<reason>)` line per removed entry, plus the
 skipped and failed blocks and the icon error/skip lines and the entry
 error lines.
 
+**Progress stream (`--clean-menu --json`).** The command emits one JSON
+object per line on stdout **ahead of** the single result document, which
+is unchanged and still last. The stream is additive and exists only under
+`--json`:
+
+    {"schema_version": 1, "event": "progress", "phase": "cleaning",
+     "name": <app name>}   before each entry is removed, an orphan icon is
+                           re-applied, or an entry-point repair is applied
+    <the existing result document>   unchanged, last
+
+The line is emitted immediately before the work, so a caller that reads
+only the last line keeps working; `name` rides when the line has one (the
+AppImage's embedded Name, else its basename) and every line is flushed
+when written. Unknown `event` values must be ignored. A plain (non-`--json`)
+run emits no progress lines.
+
 ### `--refresh-menu-names [--json]`
 
 Rewrites every installed menu entry's `Name` to match the
@@ -720,6 +736,24 @@ release gets an entry, an app found up to date has its entry retired, and
 an app whose verdict was not determinable keeps its previous entry. This
 verb never announces anything — the notification belongs to
 `--fetch-updates`.
+
+**Progress stream (`--list-updates --json`).** The command emits one JSON
+object per line on stdout **ahead of** the single result document, which
+is unchanged and still last. The stream is additive and exists only under
+`--json`:
+
+    {"schema_version": 1, "event": "progress", "phase": "checking",
+     "name": <app name>}   before each app that has an update source is checked
+    <the existing result document>   unchanged, last
+
+The line is emitted with the app it names — the embedded Name, else the
+source basename — before the check runs, so a caller that reads only the
+last line keeps working; every line is flushed when written. Apps without
+an update source emit no line: there is nothing to say about them. The
+background sweep (`--fetch-updates`, which calls the same check walk)
+does not emit these lines — its caller is the service, which never
+renders them. Unknown `event` values must be ignored, and a plain
+(non-`--json`) run emits no progress lines.
 
 ### `--update <target> [--yes] [--keep-both] [--force] [--kill-running] [--json]`
 
@@ -1414,6 +1448,26 @@ integrated app, one `!` line per failed app, then a `names:` line (the
 rewrite count, or that the entries already match) and one `icons:` line
 summarising the icon pass plus one `!` line per icon check failure (same
 shape as `--clean-menu`).
+
+**Progress stream (`--sync --json`).** The command emits one JSON object
+per line on stdout **ahead of** the single result document, which is
+unchanged and still last. The stream is additive and exists only under
+`--json`:
+
+    {"schema_version": 1, "event": "progress", "phase": "integrating",
+     "name": <app name>}   before each AppImage's desktop entry is written
+    {"event": "progress", "phase": "verifying-icons",
+     "name": <app name>}   before each entry is verified
+    {"event": "progress", "phase": "refreshing-names",
+     "name": <app name>}   before each menu entry is rewritten
+    <the existing result document>   unchanged, last
+
+Every per-app line names the AppImage or menu entry being worked on (the
+embedded Name, else the basename); the phase names which operation is in
+flight. Plain runs emit nothing. The lines are flushed when written, so a
+caller that reads only the last line keeps working. Unknown `event`
+values must be ignored, and a plain (non-`--json`) sync emits no progress
+lines.
 
 ## Other options
 

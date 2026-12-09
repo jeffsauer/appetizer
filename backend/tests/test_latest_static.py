@@ -14,6 +14,14 @@ from unittest import mock
 
 from helpers import FakeXDGTestCase, FixtureHTTPServer
 
+
+def _last_json(out):
+    """The result document of a --json run: the last stdout line.
+    A --json sync also emits progress documents ahead of it, so callers
+    read the last line, never the whole stream."""
+    return json.loads(out.splitlines()[-1])
+
+
 from appetizer import cli, net
 from appetizer.ini_config import Config
 from appetizer.updaters import (LatestStaticUpdater, UpdateManagerChecker,
@@ -260,7 +268,7 @@ class LatestStaticCliTests(LatestStaticLoopbackTestCase):
             with redirect_stdout(out), redirect_stderr(err):
                 code = cli.cmd_list_updates(['--json'])
         self.assertEqual(code, 0, err.getvalue())
-        app = json.loads(out.getvalue())['updates'][0]
+        app = _last_json(out.getvalue())['updates'][0]
         self.assertEqual(app['verification'], 'size')
         self.assertIs(app['installable'], False)
         # no version is invented from the filename

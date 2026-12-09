@@ -18,6 +18,7 @@ export function run() {
         heartbeat: 1792494400
       }, over)), null, nowMs).decision
     const updatedLine = Model.formatCount("v2.0", Model.strings.updated)
+    const namedLine = Model.formatTwo("Neovim", "v2.0", Model.strings.updatedNamed)
 
     check("#27: forceQuit rides the panel decision (null vs real record)",
       done({}).forceQuit === null
@@ -26,6 +27,17 @@ export function run() {
     check("#27: done banner without force_quit is exactly the pre-#27 line",
       Model.jobDoneBanner(done({}), "") === updatedLine
       && Model.jobDoneBanner(done({ force_quit: null }), "") === updatedLine)
+    check("done banner with a name names the AppImage",
+      Model.jobDoneBanner(done({}), "", "Neovim") === namedLine
+      && namedLine === "Neovim updated to v2.0",
+      Model.jobDoneBanner(done({}), "", "Neovim"))
+    check("done banner with a name still appends the closed-app clause",
+      Model.jobDoneBanner(done({ force_quit: { count: 2, sigkill: false } }),
+        "", "Neovim") === namedLine + Model.strings.forceQuitApplied)
+    check("the named line never claims a close for an up-to-date doc",
+      Model.jobDoneBanner(done({ status: "up-to-date", new_version: "",
+        message: "already current", force_quit: { count: 1 } }),
+        "", "Neovim") === "already current")
     check("#27: done banner appends the closed-app clause once a close was recorded",
       Model.jobDoneBanner(done({ force_quit: { count: 2, sigkill: false } }), "")
         === updatedLine + Model.strings.forceQuitApplied

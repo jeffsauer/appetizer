@@ -18,6 +18,13 @@ from pathlib import Path
 from helpers import FakeXDGTestCase, download_fixture
 
 
+def _last_json(out):
+    """The result document of a --json run: the last stdout line.
+    A --json sync/clean-menu also emits progress documents ahead of it,
+    so callers read the last line, never the whole stream."""
+    return json.loads(out.splitlines()[-1])
+
+
 def _read_fixture_icon(fixture):
     """The icon bytes the fixture ships, via the backend's own extractor."""
     from appetizer.extractor import read_icon_in_place
@@ -49,7 +56,7 @@ class SyncCliTests(FakeXDGTestCase):
 
     def read_doc(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return _last_json(result.stdout)
 
     def run_sync(self):
         return self.run_cli('--sync', '--json')
@@ -92,6 +99,38 @@ class SyncCliTests(FakeXDGTestCase):
 
         # no sentinel exists — the design is per-start, never stamped
         self.assertFalse(os.path.isfile(self.sentinel_path()))
+
+    def test_progress_documents_precede_the_result(self):
+        self.put_fixture()
+        proc = self.run_cli('--sync', '--json')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        docs = [json.loads(line) for line in proc.stdout.splitlines()
+                if line.strip()]
+        progress = [d for d in docs if d.get('event') == 'progress']
+        phases = [d['phase'] for d in progress]
+        self.assertEqual(phases[0], 'integrating')
+        self.assertEqual(phases[-2:], ['verifying-icons', 'refreshing-names'])
+        integrating = [d for d in progress if d['phase'] == 'integrating']
+        self.assertEqual(len(integrating), 1)
+        self.assertEqual(integrating[0]['name'], 'Neovim')
+        # icon verification and name refresh stream one line per entry,
+        # naming the app each phase is working on
+        icon_lines = [d for d in progress if d['phase'] == 'verifying-icons']
+        name_lines = [d for d in progress if d['phase'] == 'refreshing-names']
+        self.assertEqual([d['name'] for d in icon_lines], ['Neovim'])
+        self.assertEqual([d['name'] for d in name_lines], ['Neovim'])
+        for doc in docs:
+            self.assertEqual(doc['schema_version'], 1)
+        # the result document is unchanged and still last
+        self.assertNotIn('event', docs[-1])
+        self.assertEqual(docs[-1]['result'], 'done')
+
+    def test_plain_sync_run_emits_no_progress_documents(self):
+        self.put_fixture()
+        proc = self.run_cli('--sync')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for line in proc.stdout.splitlines():
+            self.assertFalse(line.startswith('{'))
 
     def test_second_run_re_scans_and_skips_the_landed_files(self):
         source = self.put_fixture()
@@ -285,7 +324,7 @@ class SyncIconVerificationTests(FakeXDGTestCase):
 
     def read_doc(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return _last_json(result.stdout)
 
     def run_sync(self):
         return self.run_cli('--sync', '--json')
