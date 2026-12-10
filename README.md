@@ -36,8 +36,25 @@ then choose to update specific applications, or all.
 to AppImages not contained in the default folder.
 - Settings - Can specify the location of the default AppImage folder, whether or not version numbers are included
 as part of the application name in the desktop app menu, and if background update monitoring should be active.
-- Show/Hide Status Log - Toggles visibility of the status log panel. It opens automatically when an AppImage is being integrated, or a refresh, update check, update-all batch or cleanup runs, so the status messages are visible as the action runs.
+- Show/Hide Status Log - Toggles visibility of the status log panel. It opens automatically when an AppImage is
+being integrated, or when refresh, update check, update-all, or cleanup operations run so the status messages
+are visible.
 
+## Install
+
+Everything happens through Omarchy itself — the plugin ships no install
+scripts and has no manual setup steps:
+
+```sh
+omarchy plugin add https://github.com/jeffsauer/appetizer --enable
+```
+
+Update and removal go through the shell too:
+
+```sh
+omarchy plugin update io.github.jeffsauer.appetizer   # then: omarchy restart shell
+omarchy plugin remove io.github.jeffsauer.appetizer
+```
 
 ## License
 - This derivative work is GPL-3
@@ -60,20 +77,4 @@ as part of the application name in the desktop app menu, and if background updat
   `unknown`); a launch failure while the probe says `missing` names the
   library in the banner as the most common cause — a text-only hint,
   never an install action.
-
-## Install
-
-Everything happens through Omarchy itself — the plugin ships no install
-scripts and has no manual setup steps:
-
-```sh
-omarchy plugin add https://github.com/jeffsauer/appetizer --enable
-```
-
-Update and removal go through the shell too:
-
-```sh
-omarchy plugin update io.github.jeffsauer.appetizer   # then: omarchy restart shell
-omarchy plugin remove io.github.jeffsauer.appetizer
-```
 
