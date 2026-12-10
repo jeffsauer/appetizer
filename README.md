@@ -6,8 +6,8 @@
 ## Attributions
 Thanks and appreciation go to the following; without them this derivative work would not have happened:
 - Original UX derived from: [AppImage for Omarchy](https://github.com/glasschan/appimage-for-omarchy/)
+- Backend AppImage processing derived from [GearLever](https://github.com/mijorus/gearlever)
 - UI icons are from [tabler-icons](https://github.com/tabler/tabler-icons)
-- Backend AppImage processing derived from [GearLever](/https://github.com/mijorus/gearlever)
 - DwarFS awareness from github user murilocb
 - Inkling 2 Mini self hosted LLM for coding assistance
 
