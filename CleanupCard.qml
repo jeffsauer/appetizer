@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // "Clean up" consent card. Pure view: the panel owns the open state, the
@@ -68,7 +69,7 @@ BorderSurface {
       Button {
         text: cleanupCard.strings.pickerCancel
         foreground: cleanupCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: cleanupCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: cleanupCard.controlHeight

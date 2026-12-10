@@ -1,6 +1,7 @@
 import QtQuick
 import Qt.labs.folderlistmodel
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "lib/Model.js" as Model
 
@@ -73,8 +74,8 @@ BorderSurface {
   width: parent.width
   visible: pickerOpen
   implicitHeight: visible ? pickerCol.implicitHeight + Style.spacing.sm * 2 : 0
-  color: Util.alpha(Color.accent, 0.06)
-  borderSpec: Border.flat(Util.alpha(Color.accent, 0.35), Math.max(1, Style.normalBorderWidth))
+  color: Util.alpha(Commons.Color.accent, 0.06)
+  borderSpec: Border.flat(Util.alpha(Commons.Color.accent, 0.35), Math.max(1, Style.normalBorderWidth))
   radius: Style.cornerRadius
 
   // Rebuild the Downloads quick-picks whenever the card opens and when a folder
@@ -169,7 +170,7 @@ BorderSurface {
         enabled: !pickerCard.pickerBusy
         anchors.verticalCenter: parent.verticalCenter
         foreground: pickerCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: pickerCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: pickerCard.controlHeight
@@ -188,7 +189,7 @@ BorderSurface {
         enabled: !pickerCard.pickerBusy && pickerCard.pickerPath.trim() !== ""
         anchors.verticalCenter: parent.verticalCenter
         foreground: pickerCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: pickerCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: pickerCard.controlHeight
@@ -248,7 +249,7 @@ BorderSurface {
             width: pickCol.width
             text: modelData.name
             foreground: pickerCard.foreground
-            accent: Color.accent
+            accent: Commons.Color.accent
             fontFamily: pickerCard.fontFamily
             fontSize: Style.font.caption
             enabled: !pickerCard.pickerBusy
@@ -281,7 +282,7 @@ BorderSurface {
       width: parent ? parent.width : 0
       placeholderText: pickerCard.strings.pickerPlaceholder
       foreground: pickerCard.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       font.family: pickerCard.fontFamily
       font.pixelSize: Style.font.bodySmall
       implicitHeight: Math.max(Style.spacing.controlHeight, Style.font.body + Style.spacing.controlPaddingY * 2)

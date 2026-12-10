@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Header: title, counts, actions. Pure view: every flag it renders and every
@@ -84,7 +85,7 @@ Item {
       text: ""
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -117,7 +118,7 @@ Item {
       enabled: !cardHeader.busyList
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -152,7 +153,7 @@ Item {
       enabled: !cardHeader.busyUpdates
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -188,7 +189,7 @@ Item {
       enabled: cardHeader.pendingIds.length > 0
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -224,7 +225,7 @@ Item {
       text: ""
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -262,7 +263,7 @@ Item {
       enabled: !cardHeader.busyRemove
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -295,7 +296,7 @@ Item {
       text: ""
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -330,7 +331,7 @@ Item {
       text: ""
       anchors.verticalCenter: parent.verticalCenter
       foreground: cardHeader.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: cardHeader.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: cardHeader.controlHeight
@@ -350,7 +351,7 @@ Item {
           name: "logs"
           size: Style.font.icon
           strokeWidth: 1.75
-          color: cardHeader.statusPanelOpen ? Color.accent : logsButton.foreground
+          color: cardHeader.statusPanelOpen ? Commons.Color.accent : logsButton.foreground
           anchors.verticalCenter: parent.verticalCenter
         }
       }

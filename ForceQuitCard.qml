@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "lib/Model.js" as Model
 
@@ -81,7 +82,7 @@ BorderSurface {
       Button {
         text: forceQuitCard.strings.pickerCancel
         foreground: forceQuitCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: forceQuitCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: forceQuitCard.controlHeight

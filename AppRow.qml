@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "lib/Model.js" as Model
 
@@ -73,7 +74,7 @@ Column {
     var parts = []
     for (var i = 0; i < segs.length; i++) {
       parts.push('<span style="color:'
-        + (segs[i].accent ? Color.accent : rowOuter.dim)
+        + (segs[i].accent ? Commons.Color.accent : rowOuter.dim)
         + '">'
         + Model.escapeHtml(segs[i].text)
         + "</span>")
@@ -86,7 +87,7 @@ Column {
     width: parent.width
     implicitHeight: rowContent.implicitHeight + Style.spacing.sm * 2
     radius: Style.cornerRadius
-    color: Style.normalFillFor(rowOuter.foreground, Color.accent, rowOuter.urgent)
+    color: Style.normalFillFor(rowOuter.foreground, Commons.Color.accent, rowOuter.urgent)
     borderSpec: Border.none()
 
     // Clicking anywhere on the card (outside the action buttons, which stack
@@ -220,7 +221,7 @@ Column {
           id: launchButton
           tooltipText: rowOuter.strings.launch
           foreground: rowOuter.foreground
-          hoverColor: Color.accent
+          hoverColor: Commons.Color.accent
           anchors.verticalCenter: parent.verticalCenter
 
           ThemeIcon {
@@ -249,7 +250,7 @@ Column {
           enabled: !rowOuter.jobActive
           tooltipText: rowOuter.strings.updateAction
           foreground: rowOuter.foreground
-          hoverColor: Color.accent
+          hoverColor: Commons.Color.accent
           fontFamily: rowOuter.fontFamily
           anchors.verticalCenter: parent.verticalCenter
 
@@ -339,7 +340,7 @@ Column {
           id: sourceRowButton
           tooltipText: rowOuter.strings.sourceEditTooltip
           foreground: rowOuter.foreground
-          hoverColor: Color.accent
+          hoverColor: Commons.Color.accent
           anchors.verticalCenter: parent.verticalCenter
 
           ThemeIcon {
@@ -406,8 +407,8 @@ Column {
     width: parent.width
     visible: rowOuter.sourceEditId === rowOuter.modelData.id
     implicitHeight: visible ? sourceEditCol.implicitHeight + Style.spacing.xl * 2 : 0
-    color: Util.alpha(Color.accent, 0.06)
-    borderSpec: Border.flat(Util.alpha(Color.accent, 0.25), Math.max(1, Style.normalBorderWidth))
+    color: Util.alpha(Commons.Color.accent, 0.06)
+    borderSpec: Border.flat(Util.alpha(Commons.Color.accent, 0.25), Math.max(1, Style.normalBorderWidth))
     radius: Style.cornerRadius
 
     Column {
@@ -432,7 +433,7 @@ Column {
         width: parent.width
         options: rowOuter.managerOptions
         foreground: rowOuter.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: rowOuter.fontFamily
         enabled: !rowOuter.sourceBusy
         onPopupOpenChanged: rowOuter.popupOpenChanged(sourceManagerDropdown.popupOpen)
@@ -481,7 +482,7 @@ Column {
           text: rowOuter.strings.sourceSave
           enabled: !rowOuter.sourceBusy && rowOuter.sourceEditManager !== ""
           foreground: rowOuter.foreground
-          accent: Color.accent
+          accent: Commons.Color.accent
           fontFamily: rowOuter.fontFamily
           fontSize: Style.font.caption
           implicitHeight: rowOuter.controlHeight
@@ -493,7 +494,7 @@ Column {
           text: rowOuter.strings.sourceUnset
           enabled: !rowOuter.sourceBusy
           foreground: rowOuter.foreground
-          accent: Color.accent
+          accent: Commons.Color.accent
           fontFamily: rowOuter.fontFamily
           fontSize: Style.font.caption
           implicitHeight: rowOuter.controlHeight
@@ -518,7 +519,7 @@ Column {
       property string fieldKey: ""
       placeholderText: Model.fieldLabel(fieldKey)
       foreground: rowOuter.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       font.family: rowOuter.fontFamily
       font.pixelSize: Style.font.bodySmall
       implicitHeight: Math.max(Style.spacing.controlHeight, Style.font.body + Style.spacing.controlPaddingY * 2)
@@ -549,7 +550,7 @@ Column {
       ToggleSwitch {
         checked: rowOuter.sourceEditValues[fieldKey] === "true"
         foreground: rowOuter.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         enabled: !rowOuter.sourceBusy
         anchors.verticalCenter: parent.verticalCenter
         onToggled: rowOuter.sourceValueChanged(fieldKey,

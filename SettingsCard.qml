@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Settings card: the AppImage folder, the desktop-menu version toggle and
@@ -58,8 +59,8 @@ BorderSurface {
   width: parent.width
   visible: settingsOpen
   implicitHeight: visible ? settingsCol.implicitHeight + Style.spacing.xl * 2 : 0
-  color: Util.alpha(Color.accent, 0.06)
-  borderSpec: Border.flat(Util.alpha(Color.accent, 0.35), Math.max(1, Style.normalBorderWidth))
+  color: Util.alpha(Commons.Color.accent, 0.06)
+  borderSpec: Border.flat(Util.alpha(Commons.Color.accent, 0.35), Math.max(1, Style.normalBorderWidth))
   radius: Style.cornerRadius
 
   Column {
@@ -94,7 +95,7 @@ BorderSurface {
       id: folderField
       placeholderText: settingsCard.strings.defaultFolderLabel
       foreground: settingsCard.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       font.family: settingsCard.fontFamily
       font.pixelSize: Style.font.bodySmall
       implicitHeight: Math.max(Style.spacing.controlHeight, Style.font.body + Style.spacing.controlPaddingY * 2)
@@ -135,7 +136,7 @@ BorderSurface {
         id: versionToggle
         checked: settingsCard.editIncludeVersion
         foreground: settingsCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         enabled: !settingsCard.settingsBusy
         anchors.verticalCenter: parent.verticalCenter
         onToggled: settingsCard.includeVersionToggled()
@@ -170,7 +171,7 @@ BorderSurface {
         id: settingsToggle
         checked: settingsCard.editEnabled
         foreground: settingsCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         enabled: !settingsCard.settingsBusy
         anchors.verticalCenter: parent.verticalCenter
         onToggled: settingsCard.enableToggled()
@@ -202,7 +203,7 @@ BorderSurface {
         text: settingsCard.strings.settingsSave
         enabled: !settingsCard.settingsBusy
         foreground: settingsCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: settingsCard.fontFamily
         fontSize: Style.font.caption
         implicitHeight: settingsCard.controlHeight
@@ -217,7 +218,7 @@ BorderSurface {
         text: settingsCard.strings.pickerCancel
         enabled: !settingsCard.settingsBusy
         foreground: settingsCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: settingsCard.fontFamily
         fontSize: Style.font.caption
         implicitHeight: settingsCard.controlHeight
@@ -251,7 +252,7 @@ BorderSurface {
         to: 10080
         enabled: !settingsCard.settingsBusy
         foreground: settingsCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: settingsCard.fontFamily
         Component.onCompleted: field.editable = false
         onModified: function(v) { settingsCard.intervalEdited(v) }
@@ -265,7 +266,7 @@ BorderSurface {
         to: 1440
         enabled: !settingsCard.settingsBusy
         foreground: settingsCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: settingsCard.fontFamily
         Component.onCompleted: field.editable = false
         onModified: function(v) { settingsCard.delayEdited(v) }

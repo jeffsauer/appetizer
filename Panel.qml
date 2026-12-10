@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "lib/Model.js" as Model
 import "lib/Backend.js" as Backend
@@ -314,9 +315,9 @@ Panel {
 
 
   readonly property var strings: Model.strings
-  readonly property color foreground: Color.popups.text
+  readonly property color foreground: Commons.Color.popups.text
   readonly property color dim: Qt.darker(foreground, 1.55)
-  readonly property color urgent: Color.urgent
+  readonly property color urgent: Commons.Color.urgent
   readonly property string fontFamily: Style.font.family
   readonly property real controlHeight: Style.font.icon
     + Style.spacing.controlPaddingY * 2 + Style.normalBorderWidth * 2
@@ -1264,11 +1265,11 @@ Panel {
   IpcHandler {
     target: root.moduleName
 
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function show(): void { root.open() }
-    function hide(): void { root.close() }
-    function toggle(): void { root.toggle() }
+    function open() { root.open() }
+    function close() { root.close() }
+    function show() { root.open() }
+    function hide() { root.close() }
+    function toggle() { root.toggle() }
     function refresh(): string { root.refresh(); return "ok" }
     function list(): string { return JSON.stringify(Model.state.items) }
   }
@@ -1315,7 +1316,7 @@ Panel {
     Rectangle {
       anchors.fill: parent
       visible: !root.pinned
-      color: Util.alpha(Color.background, 0.45)
+      color: Util.alpha(Commons.Color.background, 0.45)
     }
 
     MouseArea {
@@ -1344,8 +1345,8 @@ Panel {
         root.pinned
           ? (window.screen ? window.screen.height : 1080) - Style.gapsOut * 2
           : window.height - Style.gapsOut * 2)
-      color: Color.popups.background
-      borderSpec: Border.surfaceSpec("popups", "border", Color.popups.border, Math.max(1, Style.space(2)))
+      color: Commons.Color.popups.background
+      borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
       radius: Style.cornerRadius
       padding: Style.spacing.popupPadding
 
@@ -1426,7 +1427,7 @@ Panel {
               // not re-theme. The wordmark and tagline are the
               // theme-adaptive parts: the wordmark in the theme's popup
               // text color and font, never the Qt palette fallbacks.
-              titleColor: Color.popups.text
+              titleColor: Commons.Color.popups.text
               fontFamily: root.fontFamily
             }
 
@@ -1813,8 +1814,8 @@ Panel {
             visible: root.statusPanelOpen
             width: parent.width
             implicitHeight: visible ? statusCol.implicitHeight + Style.spacing.sm * 2 : 0
-            color: Util.alpha(Color.accent, 0.05)
-            borderSpec: Border.flat(Util.alpha(Color.accent, 0.28), Math.max(1, Style.normalBorderWidth))
+            color: Util.alpha(Commons.Color.accent, 0.05)
+            borderSpec: Border.flat(Util.alpha(Commons.Color.accent, 0.28), Math.max(1, Style.normalBorderWidth))
             radius: Style.cornerRadius
 
             Column {
@@ -1887,14 +1888,14 @@ Panel {
     Rectangle {
       anchors.fill: parent
       visible: panelDropArea.containsDrag
-      color: Util.alpha(Color.accent, 0.10)
+      color: Util.alpha(Commons.Color.accent, 0.10)
 
       BorderSurface {
         anchors.centerIn: parent
         implicitWidth: dropChipRow.implicitWidth + Style.spacing.md * 2
         implicitHeight: dropChipRow.implicitHeight + Style.spacing.sm * 2
-        color: Color.popups.background
-        borderSpec: Border.flat(Color.accent, Math.max(1, Style.normalBorderWidth))
+        color: Commons.Color.popups.background
+        borderSpec: Border.flat(Commons.Color.accent, Math.max(1, Style.normalBorderWidth))
         radius: Style.cornerRadius
 
         Row {
@@ -1906,7 +1907,7 @@ Panel {
             name: "cube-unfolded"
             size: Style.font.icon
             strokeWidth: 1.75
-            color: Color.accent
+            color: Commons.Color.accent
             anchors.verticalCenter: parent.verticalCenter
           }
 

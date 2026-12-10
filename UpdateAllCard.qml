@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // "Update all" consent card. Pure view: the panel owns the pinned app list,
@@ -90,7 +91,7 @@ BorderSurface {
       Button {
         text: updateAllCard.strings.pickerCancel
         foreground: updateAllCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: updateAllCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: updateAllCard.controlHeight

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "lib/Model.js" as Model
 import "lib/Backend.js" as Backend
@@ -38,11 +39,11 @@ BarWidget {
   // Badge urgency follows the theme's urgent color; nothing is hardcoded.
   readonly property color badgeColor: updateCount > 0 && bar && bar.urgent
     ? bar.urgent
-    : (bar ? bar.barForeground : Color.foreground)
+    : (bar ? bar.barForeground : Commons.Color.foreground)
 
   // The tint the icon and the count share, so the two can never drift. A
   // hovering drag wins over badge urgency.
-  readonly property color effectiveDropColor: dropHover ? Color.accent
+  readonly property color effectiveDropColor: dropHover ? Commons.Color.accent
     : (button.active && button.useActiveColor ? button.activeColor : button.foreground)
 
   // The bar host injects no manifest, so the canonical third-party plugin
@@ -137,7 +138,13 @@ BarWidget {
     text: ""
     labelVisible: false
     hasVisualContent: true
-    implicitWidth: Math.max(12, barContent.implicitWidth + button.scaledHorizontalMargin * 2)
+    // Vertical bars read as a cross-axis strip: the slot keeps the bar's
+    // cross-axis width and stacks the icon over the count in equal lines,
+    // the way the clock stacks its vertical lines.
+    implicitWidth: root.vertical ? root.barSize : Math.max(12, barContent.implicitWidth + button.scaledHorizontalMargin * 2)
+    fixedHeight: root.vertical
+      ? Style.bar.iconSlot * (root.installedCount > 0 ? 2 : 1)
+      : -1
     // WidgetButton paints `active` in bar.urgent: the "updates pending" badge.
     active: root.updateCount > 0
     useActiveColor: root.updateCount > 0
@@ -151,6 +158,7 @@ BarWidget {
 
     Row {
       id: barContent
+      visible: !root.vertical
       anchors.centerIn: parent
       spacing: Style.spacing.xs
 
@@ -170,6 +178,41 @@ BarWidget {
         font.pixelSize: Style.font.body
         renderType: Text.NativeRendering
         anchors.verticalCenter: parent.verticalCenter
+      }
+    }
+
+    Column {
+      id: verticalContent
+      visible: root.vertical
+      anchors.fill: parent
+
+      Item {
+        width: parent.width
+        height: Style.bar.iconSlot
+
+        ThemeIcon {
+          anchors.centerIn: parent
+          name: "cube-unfolded"
+          size: Style.bar.iconCanvas
+          strokeWidth: 1.75
+          color: root.effectiveDropColor
+        }
+      }
+
+      Item {
+        width: parent.width
+        height: root.installedCount > 0 ? Style.bar.iconSlot : 0
+
+        Text {
+          anchors.centerIn: parent
+          horizontalAlignment: Text.AlignHCenter
+          visible: root.installedCount > 0
+          text: root.installedCount
+          color: root.effectiveDropColor
+          font.family: root.bar && root.bar.fontFamily ? root.bar.fontFamily : Style.font.family
+          font.pixelSize: Style.font.body
+          renderType: Text.NativeRendering
+        }
       }
     }
 

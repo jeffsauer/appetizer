@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "lib/Model.js" as Model
 
@@ -36,8 +37,8 @@ BorderSurface {
   width: parent.width
   visible: previewOpen
   implicitHeight: visible ? previewCol.implicitHeight + Style.spacing.sm * 2 : 0
-  color: Util.alpha(Color.accent, 0.09)
-  borderSpec: Border.flat(Util.alpha(Color.accent, 0.45), Math.max(1, Style.normalBorderWidth))
+  color: Util.alpha(Commons.Color.accent, 0.09)
+  borderSpec: Border.flat(Util.alpha(Commons.Color.accent, 0.45), Math.max(1, Style.normalBorderWidth))
   radius: Style.cornerRadius
 
   Column {
@@ -131,7 +132,7 @@ BorderSurface {
         text: previewCard.strings.previewConfirm
         enabled: !previewCard.busyIntegrate && !previewCard.busyPreview
         foreground: previewCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: previewCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: previewCard.controlHeight
@@ -142,7 +143,7 @@ BorderSurface {
         text: previewCard.strings.pickerCancel
         enabled: !previewCard.busyIntegrate && !previewCard.busyPreview
         foreground: previewCard.foreground
-        accent: Color.accent
+        accent: Commons.Color.accent
         fontFamily: previewCard.fontFamily
         fontSize: Style.font.bodySmall
         implicitHeight: previewCard.controlHeight

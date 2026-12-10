@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Python dependency card (authorized install). Pure view: the panel owns the
@@ -28,8 +29,8 @@ BorderSurface {
   width: parent.width
   visible: pythonVisible
   implicitHeight: visible ? pythonCol.implicitHeight + Style.spacing.sm * 2 : 0
-  color: Util.alpha(Color.urgent, 0.06)
-  borderSpec: Border.flat(Util.alpha(Color.urgent, 0.35), Math.max(1, Style.normalBorderWidth))
+  color: Util.alpha(Commons.Color.urgent, 0.06)
+  borderSpec: Border.flat(Util.alpha(Commons.Color.urgent, 0.35), Math.max(1, Style.normalBorderWidth))
   radius: Style.cornerRadius
 
   Column {
@@ -61,7 +62,7 @@ BorderSurface {
         ? pythonCard.strings.installingPython : pythonCard.strings.installPython
       enabled: !pythonCard.installingPython
       foreground: pythonCard.foreground
-      accent: Color.accent
+      accent: Commons.Color.accent
       fontFamily: pythonCard.fontFamily
       fontSize: Style.font.bodySmall
       implicitHeight: pythonCard.controlHeight
