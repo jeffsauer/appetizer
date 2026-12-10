@@ -91,6 +91,9 @@ Item {
   // backend's per-app claim still refuses a second update of the same app.
   function confirmUpdateAll() {
     if (!panel.updateAllOpen) return
+    // Watch the batch through the log: the confirm won, so open it before
+    // the spawns begin. Only opens — an already-open panel is left as is.
+    if (!panel.statusPanelOpen) panel.toggleStatusPanel()
     var apps = panel.updateAllApps
     panel.updateAllOpen = false
     panel.updateAllApps = []

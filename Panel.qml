@@ -585,6 +585,10 @@ Panel {
       syncFromModel()
       return
     }
+    // Watch the refresh through the log (same rule as integratePath): it
+    // opens before the sync starts, for both the service path and the
+    // bare-listing fallback. Only opens — an already-open panel is left as is.
+    if (!statusPanelOpen) toggleStatusPanel()
     if (service && typeof service.runStartupSync === "function") {
       // The banner names the AppImage being refreshed once the sync
       // streams per-file progress; the generic line covers the window
@@ -705,6 +709,10 @@ Panel {
       syncFromModel()
       return
     }
+    // An integration is watched through the log: open the panel first so
+    // the user follows the status messages as the AppImage is being
+    // integrated. Only opens — an already-open panel is left as is.
+    if (!statusPanelOpen) toggleStatusPanel()
     Model.clearError()
     Model.setBusy("integrate", true)
     Model.setStatus(strings.integrateWorking)
@@ -767,6 +775,9 @@ Panel {
     // Single flight with the background service — a sweep that started in
     // Service.qml wins and this click is a no-op.
     if (!Model.claimUpdateCheck("panel")) return
+    // Watch the sweep through the log: the claim won, so the action runs —
+    // open it before the first status line is published.
+    if (!statusPanelOpen) toggleStatusPanel()
     Model.clearError()
     Model.setStatus(strings.checkingUpdates)
     syncFromModel()
@@ -841,6 +852,9 @@ Panel {
     if (!root.cleanupOpen) return
     root.cleanupOpen = false
     if (Model.state.busy.remove) return
+    // Watch the cleanup through the log: the confirm won, so open it before
+    // the run starts. Only opens — an already-open panel is left as is.
+    if (!statusPanelOpen) toggleStatusPanel()
     Model.setBusy("remove", true)
     syncFromModel()
     callBackend(["--clean-menu", "--yes", "--json"],
