@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.jeffsauer.appetizer",
   "name": "Appetizer",
-  "version": "0.1",
+  "version": "0.2.0",
   "author": "jeffsauer",
   "license": "GPL-3.0",
   "description": "Little portable bites of software — an AppImage manager bar widget for Omarchy. Based on AppImage for Omarchy by glasschan, which was derived from GearLever (GPL-3.0).",
