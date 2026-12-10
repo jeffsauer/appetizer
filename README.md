@@ -1,5 +1,6 @@
 # Appetizer
 
+<img width="1535" height="849" alt="Appetizer screenshot" src="https://github.com/jeffsauer/appetizer/blob/f1ac2de0c80efb9f8ea399c5d775093168459cba/preview.png" />
 "little portable bytes of software" — an opinionated AppImage manager plugin for Omarchy Linux.
 
 ## Attributions
@@ -9,6 +10,20 @@ Thanks and appreciation go to the following; without them this derivative work w
 - Backend AppImage processing derived from [GearLever](/https://github.com/mijorus/gearlever)
 - DwarFS awareness from github user murilocb
 - Inkling 2 Mini self hosted LLM for coding assistance
+
+## Install
+Simple standard method of installing:
+
+```sh
+omarchy plugin add https://github.com/jeffsauer/appetizer --enable
+```
+
+Update and removal also go through the shell:
+
+```sh
+omarchy plugin update io.github.jeffsauer.appetizer   # then: omarchy restart shell
+omarchy plugin remove io.github.jeffsauer.appetizer
+```
 
 ## TLDR;
 - This plugin helps manage and organize AppImages and their entries in the desktop menus
@@ -39,22 +54,6 @@ as part of the application name in the desktop app menu, and if background updat
 - Show/Hide Status Log - Toggles visibility of the status log panel. It opens automatically when an AppImage is
 being integrated, or when refresh, update check, update-all, or cleanup operations run so the status messages
 are visible.
-
-## Install
-
-Everything happens through Omarchy itself — the plugin ships no install
-scripts and has no manual setup steps:
-
-```sh
-omarchy plugin add https://github.com/jeffsauer/appetizer --enable
-```
-
-Update and removal go through the shell too:
-
-```sh
-omarchy plugin update io.github.jeffsauer.appetizer   # then: omarchy restart shell
-omarchy plugin remove io.github.jeffsauer.appetizer
-```
 
 ## License
 - This derivative work is GPL-3
