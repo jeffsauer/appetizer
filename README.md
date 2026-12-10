@@ -1,7 +1,7 @@
 # Appetizer
 
 <img width="1535" height="849" alt="Appetizer screenshot" src="https://github.com/jeffsauer/appetizer/blob/f1ac2de0c80efb9f8ea399c5d775093168459cba/preview.png" />
-"little portable bytes of software" — an opinionated AppImage manager plugin for Omarchy Linux.
+Appetizer - "little portable bytes of software"
 
 ## Attributions
 Thanks and appreciation go to the following; without them this derivative work would not have happened:
