@@ -31,11 +31,28 @@ Item {
     // Switched rows empty the previous row's Repeater model, which destroys its
     // fields.
     panel.textFieldFocusCount = 0
-    // Coarse reveal: the editor may sit below the fold of a long list.
+    // Reveal the edited row (the inline editor expands below it): keep the
+    // row itself visible in the viewport instead of jumping to the bottom.
     Qt.callLater(function() {
-      if (panel.sourceEditId !== "" && panel.listFlickRef) {
-        panel.listFlickRef.contentY = Math.max(0,
-          panel.listFlickRef.contentHeight - panel.listFlickRef.height)
+      if (panel.sourceEditId === "" || !panel.listFlickRef) return
+      var flick = panel.listFlickRef
+      var col = flick.children.length > 0 ? flick.children[0] : null
+      if (!col) return
+      for (var i = 0; i < col.children.length; i++) {
+        var row = col.children[i]
+        if (row.modelData && row.modelData.id === panel.sourceEditId) {
+          var top = row.y
+          // Keep the row's top edge visible: scroll up if it sits above the
+          // fold, otherwise just pull the editor's bottom into view if the
+          // row is wholly below the fold.
+          if (top < flick.contentY) {
+            flick.contentY = top
+          } else if (top + row.height > flick.contentY + flick.height) {
+            flick.contentY = Math.max(0, Math.min(top,
+              flick.contentHeight - flick.height))
+          }
+          return
+        }
       }
     })
     // Async pre-fill: the editor rendered blank instantly; fill it from the
