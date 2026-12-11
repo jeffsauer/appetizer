@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
+import qs.Ui
 
 // Clipboard-safe single-line text field for plugin forms (a qs.Ui.TextField
 // drop-in with a value/edited pair instead of text/onTextChanged).
@@ -42,10 +43,32 @@ TextField {
   property color foreground: Commons.Color.foreground
   property color accent: Commons.Color.accent
 
+  // Chrome mirrored from qs.Ui.TextField: without an explicit background
+  // this field falls back to the raw Qt Quick Controls default (a bright
+  // light fill in many themes), so the theme's foreground text vanishes
+  // into it. A translucent theme fill + border gives every theme readable
+  // contrast.
+  readonly property bool _focused: activeFocus
+  readonly property bool _hot: hovered
+  readonly property var _borderSpec: Border.controlSpec(_focused ? "focus" : (_hot ? "hover-cursor" : "normal"), root.foreground, root.accent)
+
   color: root.foreground
   selectionColor: Style.selectionFillFor(root.foreground, root.accent)
   selectedTextColor: root.foreground
   placeholderTextColor: Qt.darker(root.foreground, 1.6)
+
+  leftPadding: Style.spacing.controlPaddingX + Border.left(_borderSpec)
+  rightPadding: Style.spacing.controlPaddingX + Border.right(_borderSpec)
+  topPadding: Style.spacing.inputPaddingY + Border.top(_borderSpec)
+  bottomPadding: Style.spacing.inputPaddingY + Border.bottom(_borderSpec)
+
+  background: BorderSurface {
+    // Static card-fill alpha (matches the card surface under it) so the field
+    // reads as a distinct, legible surface rather than a hair of alpha.
+    color: Util.alpha(root.accent, 0.06)
+    borderSpec: root._borderSpec
+    radius: Style.cornerRadius
+  }
 
   // Model-facing value. Consumer-owned: bind it; the field only reads it.
   property string value: ""
