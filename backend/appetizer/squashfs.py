@@ -329,7 +329,7 @@ class SquashfsReader:
         if node.type == REG and node.block_list:
             span = 16 + 16 + 4 * len(node.block_list)
         elif node.type == LREG and node.block_list:
-            span = 16 + 36 + 4 * len(node.block_list)
+            span = 16 + 40 + 4 * len(node.block_list)
         elif node.type in (SYMLINK, LSYMLINK) and node.file_size:
             span = 16 + 8 + (4 if node.type == LSYMLINK else 0) + node.file_size
 
@@ -381,7 +381,7 @@ class SquashfsReader:
                 (blocks_start, node.file_size, _sparse, node.nlink,
                  node.fragment, frag_offset) = \
                     struct.unpack_from('<QQQIII', data, pos)
-                pos += 36  # + 4 bytes of xattr id
+                pos += 40  # 36-byte header + 4-byte xattr id
 
             if node.fragment == SQUASHFS_INVALID_FRAG:
                 count = (node.file_size + self.block_size - 1) // self.block_size

@@ -225,5 +225,62 @@ class AccumulationBoundTests(unittest.TestCase):
                              SQUASHFS_MAX_CACHED_STREAMS)
 
 
+
+class LregInodeTests(unittest.TestCase):
+    """Regression: the long-regular-file inode header is 16 bytes of base
+    + 36 bytes of payload + a 4-byte xattr id, then the block list. The
+    parser must skip the xattr id entirely — reading the block list through
+    it would take the xattr id (usually 0) as the first (sparse) block and
+    lose the real first entry."""
+
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(prefix='lreg-', suffix='.img')
+        os.close(fd)
+        _write_superblock(self.path, block_size=131072, block_log=17,
+                          compression=1)
+        self.reader = SquashfsReader(self.path, 0)
+        self.addCleanup(self.reader.close)
+        self.addCleanup(os.unlink, self.path)
+
+    def _lreg_inode(self, xattr_id=0):
+        raw = struct.pack('<HHHHII', 9, 432, 0, 0, 1792077447, 4)
+        raw += struct.pack('<QQQIII', 96, 155627, 0, 1, 0xFFFFFFFF, 0)
+        raw += struct.pack('<I', xattr_id)
+        raw += struct.pack('<II', 16908288, 16801771)
+        return raw
+
+    def test_lreg_block_list_skips_xattr_id(self):
+        raw = self._lreg_inode(xattr_id=0)
+        node = self.reader._parse_inode(raw, 0)
+        self.assertEqual(node.type, 9)
+        self.assertEqual(node.file_size, 155627)
+        self.assertEqual(node.start_block, 96)
+        self.assertEqual(node.fragment, 0xFFFFFFFF)
+        # 16908288 = uncompressed bit set + 131072; 16801771 likewise
+        self.assertEqual(node.block_list, [16908288, 16801771])
+
+    def test_lreg_block_list_never_reads_xattr_id(self):
+        # a non-zero xattr id must not leak into the block list
+        raw = self._lreg_inode(xattr_id=0xDEADBEEF)
+        node = self.reader._parse_inode(raw, 0)
+        self.assertNotIn(0xDEADBEEF, node.block_list)
+        self.assertEqual(node.block_list, [16908288, 16801771])
+
+    def test_lreg_span_includes_xattr_id(self):
+        node = mock.Mock()
+        node.type = 9  # LREG
+        node.block_list = [1, 2, 3]  # 3 entries -> 16 + 40 + 12 = 68 byte span
+        node.file_size = 1
+        stream = mock.Mock(
+            side_effect=lambda start, bo, min_end: (b'\x00' * min_end, 0))
+        with mock.patch.object(self.reader, '_parse_inode',
+                               return_value=node), \
+                mock.patch.object(self.reader, '_stream', stream):
+            self.reader._read_inode(0)
+        # first 64-byte window, then a re-read spanning the full block list
+        self.assertEqual(stream.call_count, 2)
+        self.assertEqual(stream.call_args_list[1][0][2], 68)
+
+
 if __name__ == '__main__':
     unittest.main()
