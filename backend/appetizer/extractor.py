@@ -434,13 +434,16 @@ def _find_icon(source, icon_name: str) -> Optional[bytes]:
 
     # 1) .DirIcon — may be a symlink (follow the chain) or a text file
     # holding a path to the real icon (GearLever's 'text/plain' case).
-    diricon = source.read('/.DirIcon', max_size=64 * 1024)
-    if diricon is not None:
-        if source.is_symlink('/.DirIcon'):
-            target = source.resolve_symlink('/.DirIcon')
-            if target:
-                candidates.append(target)
-        else:
+    # The symlink case is independent of whether /.DirIcon itself reads:
+    # a symlink stored as a small text target may or may not decode as
+    # image bytes, so we never gate the symlink branch on a read.
+    if source.is_symlink('/.DirIcon'):
+        target = source.resolve_symlink('/.DirIcon')
+        if target:
+            candidates.append(target)
+    else:
+        diricon = source.read('/.DirIcon', max_size=64 * 1024)
+        if diricon is not None:
             fmt = image_format(diricon)
             if fmt in ('image/png', 'image/svg+xml'):
                 candidates.append('/.DirIcon')

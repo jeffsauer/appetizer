@@ -353,7 +353,15 @@ Panel {
 
 
   function syncFromModel() {
-    items = Model.state.items.slice()
+    // Keep the items identity stable across syncs: a fresh array identity
+    // makes the Repeater destroy and re-create every row, which would drop
+    // row-local state (re-extract latch, in-flight callback liveness) and
+    // reset the visible icon on every status update. Only reassign when the
+    // content actually changed.
+    var nextItems = Model.state.items.slice()
+    if (JSON.stringify(nextItems) !== JSON.stringify(items)) {
+      items = nextItems
+    }
     // One snapshot of the operation state: the panel and the service read
     // the same shape, so a second surface can never disagree about who
     // owns a run.
@@ -454,8 +462,25 @@ Panel {
                wait: true })
       return
     }
-    var ctx = Backend.run(backendProc, backendTimer, backendCommand, args, options || {}, onDone)
+    // Wrap the caller's onDone so a queued re-extract is retried the moment
+    // any backend call completes — the row must not settle on the glyph just
+    // because another operation owns the shared Process for a few hundred ms.
+    var wrappedOnDone = function(result) {
+      if (typeof onDone === "function") onDone(result)
+      drainPendingReExtracts()
+    }
+    var ctx = Backend.run(backendProc, backendTimer, backendCommand, args, options || {}, wrappedOnDone)
     runCtx = ctx && ctx.active ? ctx : null
+  }
+
+  // Re-extract requests that could not start because the shared Process is
+  // busy are queued here and drained after the current call finishes.
+  property var pendingReExtractQueue: ([])
+
+  function drainPendingReExtracts() {
+    if (pendingReExtractQueue.length === 0) return
+    var next = pendingReExtractQueue.shift()
+    reExtractIcon(next.path, next.stem, next.onDone)
   }
 
   // The panel's image-error fallback: re-extract one AppImage's icon via
@@ -474,9 +499,14 @@ Panel {
           onDone(false, "", "no-result")
           return
         }
-        // A wait means another backend call owns the shared Process: the
-        // row's glyph fallback stands; nothing is invented here.
-        if (result.wait === true || result.timedOut || result.spawnFailed) {
+        // A wait means another backend call owns the shared Process right
+        // now (e.g. the open-time listing): queue this instead of settling
+        // on the glyph, and retry when the in-flight call finishes.
+        if (result.wait === true) {
+          pendingReExtractQueue.push({ path: appimagePath, stem: stem, onDone: onDone })
+          return
+        }
+        if (result.timedOut || result.spawnFailed) {
           onDone(false, "", "backend-unavailable")
           return
         }

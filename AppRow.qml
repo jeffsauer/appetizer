@@ -23,6 +23,27 @@ Column {
   // Repeater's delegate and this Qt does not auto-initialize required
   // delegate properties.
   property var modelData
+  // The model id this row was last reset for (a reused delegate can show a
+  // new app): re-extract state never leaks across items.
+  property string modelResetId: ""
+
+  onModelDataChanged: {
+    var id = String(modelData && modelData.id ? modelData.id : "")
+    if (id === rowOuter.modelResetId) return
+    rowOuter.modelResetId = id
+    // The child may not exist yet during the very first binding evaluation;
+    // on a fresh delegate the flags are already empty, so nothing is lost.
+    if (appIcon !== undefined && appIcon !== null) {
+      appIcon.reextractedPath = ""
+      appIcon.reextractedToken = ""
+      appIcon.reExtractAttempted = false
+      appIcon.iconIndex = 0
+      // A reused delegate whose app now ships no proved icon: kick the
+      // extractor straight away. The iconCandidates watcher cannot see
+      // this — it evaluates to the same empty list and never fires.
+      appIcon.requestReextract()
+    }
+  }
 
   // Rendered state (owned by Panel.qml). jobActive is THIS row's active
   // background job; progressLabel is its live progress line ("").
@@ -47,6 +68,9 @@ Column {
   // Backend re-extract hook (panel-owned): function(path, stem, onDone).
   // onDone(ok, iconFile, error). Never invoked without this binding.
   property var reExtractIcon: null
+  // Liveness flag for the async re-extract callback: it must not touch a
+  // recycled/destroyed row.
+  property bool reExtractAlive: true
 
   // Row actions.
   signal launchRequested()
@@ -66,6 +90,8 @@ Column {
   // Focus deltas from the Loader-created fields (the panel's key catcher
   // accumulates a focus count across every editable field).
   signal fieldFocusChanged(int delta)
+
+  Component.onDestruction: { rowOuter.reExtractAlive = false }
 
   width: parent.width
   spacing: Style.spacing.xs
@@ -123,29 +149,48 @@ Column {
         id: appIcon
         property int iconIndex: 0
         // The file the extractor just wrote for THIS row; prepended to the
-        // candidate list once (the backend has already re-proved it).
+        // candidate list once (the backend has already re-proved it). The
+        // token cache-busts the URL: the file is written to the same path
+        // the failed candidate pointed at, so without a changed URL the
+        // Image would never see the re-load.
         property string reextractedPath: ""
+        property string reextractedToken: ""
         property bool reExtractAttempted: false
+        // Cache-bust counter: bumping it changes the current URL, which forces
+        // the Image to reload even for an unchanged file. It is only used by
+        // the periodic re-check below; never by anything else.
+        property int reloadNonce: 0
         readonly property var iconCandidates: {
           var list = []
+          var nonce = appIcon.reloadNonce > 0 ? "?r=" + appIcon.reloadNonce : ""
           if (appIcon.reextractedPath !== "") {
-            list.push(Util.fileUrl(appIcon.reextractedPath))
+            var url = Util.fileUrl(appIcon.reextractedPath)
+            if (appIcon.reextractedToken !== "") url += "?reextract=" + appIcon.reextractedToken
+            list.push(url + nonce)
           }
           var base = rowOuter.modelData.iconBase
           var verdicts = rowOuter.modelData.iconSafe
           if (base && verdicts && typeof verdicts === "object") {
             if (verdicts.png === true) {
-              list.push(Util.fileUrl(base + ".png"))
+              list.push(Util.fileUrl(base + ".png") + nonce)
             }
             if (verdicts.svg === true) {
-              list.push(Util.fileUrl(base + ".svg"))
+              list.push(Util.fileUrl(base + ".svg") + nonce)
             }
           }
           return list
         }
         // A refresh can shrink the candidate list: reset the index so a stale
         // one cannot point past the new list.
-        onIconCandidatesChanged: iconIndex = 0
+        onIconCandidatesChanged: {
+          iconIndex = 0
+          // Missing/unproved icon (empty list, nothing re-extracted yet):
+          // kick the extractor right away instead of waiting for an image
+          // error that this row will never see.
+          if (iconCandidates.length === 0 && reextractedPath === "") {
+            requestReextract()
+          }
+        }
         anchors.verticalCenter: parent.verticalCenter
         visible: iconIndex < iconCandidates.length
         source: visible ? iconCandidates[iconIndex] : ""
@@ -164,6 +209,24 @@ Column {
           requestReextract()
         }
 
+        // Same-visit detection: a file deleted (or never present) while this
+        // panel stays open must be found again WITHOUT a refresh. A short
+        // timer bumps the cache-bust nonce, which forces the current source
+        // to reload; an Error from that reload drives requestReextract().
+        // This is the ONLY path that detects an externally-deleted icon —
+        // no lifecycle restart needed. Idle rows (nothing loaded yet, or a
+        // failed candidate chain with nothing to re-check) are skipped.
+        Timer {
+          id: recheckTimer
+          interval: 2500
+          repeat: true
+          running: visible && iconCandidates.length > 0
+          onTriggered: {
+            if (appIcon.iconIndex >= appIcon.iconCandidates.length) return
+            appIcon.reloadNonce = Date.now()
+          }
+        }
+
         // The stem is the .icons file's basename (no extension): the same
         // stem the listing's iconBase derives and the backend writes to.
         function stemFromBase() {
@@ -174,6 +237,9 @@ Column {
         }
 
         function requestReextract() {
+          // Latched per row: a failed attempt must not re-fire on every
+          // candidate-list rebuild. A fresh listing that still proves
+          // nothing leaves the glyph alone.
           if (reExtractAttempted) return
           reExtractAttempted = true
           var appImagePath = String(rowOuter.modelData.path || "")
@@ -181,11 +247,20 @@ Column {
           if (!appImagePath || !stem || !rowOuter.reExtractIcon) {
             return
           }
+          // The row may be recycled by the Repeater while the request is
+          // in flight; the callback must refuse to land a stale file on the
+          // new app.
+          var myId = rowOuter.modelResetId
           rowOuter.reExtractIcon(appImagePath, stem, function(ok, iconFile) {
+            if (!rowOuter.reExtractAlive) return
+            if (myId !== rowOuter.modelResetId) return
             if (ok && iconFile) {
               // The candidate list rebuilds (reextractedPath prepended),
               // onIconCandidatesChanged resets the index, and the fresh
-              // file is loaded. No glyph fallback now.
+              // file is loaded. No glyph fallback now. The token forces a
+              // fresh URL so the Image reloads even though the path is the
+              // one it just failed on.
+              appIcon.reextractedToken = String(Date.now())
               appIcon.reextractedPath = String(iconFile)
             }
           })
