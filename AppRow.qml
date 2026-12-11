@@ -44,6 +44,9 @@ Column {
   property color urgent
   property string fontFamily
   property real controlHeight
+  // Backend re-extract hook (panel-owned): function(path, stem, onDone).
+  // onDone(ok, iconFile, error). Never invoked without this binding.
+  property var reExtractIcon: null
 
   // Row actions.
   signal launchRequested()
@@ -111,12 +114,23 @@ Column {
       // sanitised by the CURRENT sanitiser (`icon_safe` is a per-candidate
       // verdict dict): the shell must never open an unproved file. A .png
       // that fails to DECODE falls through to the next candidate (png then
-      // svg next to the AppImage under .icons/, tabler glyph otherwise).
+      // svg next to the AppImage under .icons/). When the whole list errors
+      // out, the panel re-extracts the icon from the AppImage itself
+      // (backend --extract-icon): the fresh file is then re-proven by the
+      // backend's registry and loaded. Only if extraction fails too does
+      // the tabler glyph show.
       Image {
         id: appIcon
         property int iconIndex: 0
+        // The file the extractor just wrote for THIS row; prepended to the
+        // candidate list once (the backend has already re-proved it).
+        property string reextractedPath: ""
+        property bool reExtractAttempted: false
         readonly property var iconCandidates: {
           var list = []
+          if (appIcon.reextractedPath !== "") {
+            list.push(Util.fileUrl(appIcon.reextractedPath))
+          }
           var base = rowOuter.modelData.iconBase
           var verdicts = rowOuter.modelData.iconSafe
           if (base && verdicts && typeof verdicts === "object") {
@@ -140,7 +154,41 @@ Column {
         fillMode: Image.PreserveAspectFit
         asynchronous: true
         onStatusChanged: function(status) {
-          if (status === Image.Error) iconIndex++
+          if (status !== Image.Error) return
+          if (iconIndex + 1 < iconCandidates.length) {
+            iconIndex++
+            return
+          }
+          // Every proved candidate failed to decode: try the extractor
+          // once before settling on the glyph.
+          requestReextract()
+        }
+
+        // The stem is the .icons file's basename (no extension): the same
+        // stem the listing's iconBase derives and the backend writes to.
+        function stemFromBase() {
+          var base = String(rowOuter.modelData.iconBase || "")
+          var slash = base.lastIndexOf("/")
+          var stem = slash >= 0 ? base.substring(slash + 1) : base
+          return stem
+        }
+
+        function requestReextract() {
+          if (reExtractAttempted) return
+          reExtractAttempted = true
+          var appImagePath = String(rowOuter.modelData.path || "")
+          var stem = stemFromBase()
+          if (!appImagePath || !stem || !rowOuter.reExtractIcon) {
+            return
+          }
+          rowOuter.reExtractIcon(appImagePath, stem, function(ok, iconFile) {
+            if (ok && iconFile) {
+              // The candidate list rebuilds (reextractedPath prepended),
+              // onIconCandidatesChanged resets the index, and the fresh
+              // file is loaded. No glyph fallback now.
+              appIcon.reextractedPath = String(iconFile)
+            }
+          })
         }
       }
 

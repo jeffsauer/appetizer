@@ -66,6 +66,7 @@ from .commands.settings import (FALSE_WORDS, TRUE_WORDS, _parse_bool_word,
                                 cmd_pick_file, cmd_set_setting,
                                 cmd_set_update_source, cmd_settings)
 from .commands.sync import cmd_sync
+from .commands.extract_icon import cmd_extract_icon
 from .commands.verify_menu import (cmd_verify_menu_entries,
                                    cmd_remove_duplicate,
                                    cmd_clean_menu,
@@ -153,6 +154,9 @@ Commands:
                            Already integrated files are skipped; per-file
                            failures are reported in the JSON document, never
                            raised
+  --extract-icon <p> <s>  Re-extract one AppImage's icon into the managed
+                           folder's .icons/<stem>.<ext> (used by the panel's
+                           image-error fallback). Prints the written path.
   --verify-menu-entries  List the duplicate AppImage menu entries (same
                            display Name or same AppImage target) found
                            under the user's applications directory. Pure
@@ -228,6 +232,7 @@ COMMANDS = {
     'settings': cmd_settings,
     'set-setting': cmd_set_setting,
     'sync': cmd_sync,
+    'extract-icon': cmd_extract_icon,
     'verify-menu-entries': cmd_verify_menu_entries,
     'remove-duplicate': cmd_remove_duplicate,
     'clean-menu': cmd_clean_menu,

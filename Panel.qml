@@ -458,6 +458,38 @@ Panel {
     runCtx = ctx && ctx.active ? ctx : null
   }
 
+  // The panel's image-error fallback: re-extract one AppImage's icon via
+  // the backend (the same discovery + sanitisation the install path uses)
+  // and let the row reload the file it writes. Quiet by design: the row
+  // already has a glyph fallback, so a failure here must never surface as
+  // a scary banner.
+  function reExtractIcon(appimagePath, stem, onDone) {
+    if (!appimagePath || !stem) {
+      onDone(false, "", "no-appimage-path")
+      return
+    }
+    callBackend(["--extract-icon", appimagePath, stem], { timeoutMs: 60000 },
+      function(result) {
+        if (!result) {
+          onDone(false, "", "no-result")
+          return
+        }
+        // A wait means another backend call owns the shared Process: the
+        // row's glyph fallback stands; nothing is invented here.
+        if (result.wait === true || result.timedOut || result.spawnFailed) {
+          onDone(false, "", "backend-unavailable")
+          return
+        }
+        var doc = Backend.parseJson(result.stdout)
+        if (doc && doc.result === "ok" && doc.icon_file) {
+          onDone(true, String(doc.icon_file), "")
+          return
+        }
+        var message = doc && doc.error ? String(doc.error) : "extract-icon failed"
+        onDone(false, "", message)
+      })
+  }
+
   // Map a finished Backend.run result onto the store's error/status state.
   // Covers: watchdog timeout, spawn failure (python3 missing), non-JSON
   // stdout, and the backend's own {"result":"error"} documents.
@@ -1777,6 +1809,7 @@ Panel {
                     urgent: root.urgent
                     fontFamily: root.fontFamily
                     controlHeight: root.controlHeight
+                    reExtractIcon: root.reExtractIcon
                     onLaunchRequested: root.launchItem(modelData)
                     onUpdateRequested: root.requestUpdate(modelData)
                     onRemoveRequested: root.requestRemove(modelData)
