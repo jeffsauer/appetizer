@@ -39,7 +39,7 @@ JOB_ACK_WINDOW_SECONDS = 24 * 60 * 60
 UPDATE_TEMP_GRACE_SECONDS = 600
 
 # Temp dir prefixes the sweep may remove. Extraction dirs
-# (`gearlever_appimage_`, `unsquashfs-`, `bsdtar-`) are never touched.
+# (`gearlever_appimage_`) are never touched.
 #
 # `appimage-update-` is provider.update_from_url's download dir (and
 # legacy pre-async orphans). `omarchy-integrate-` is cmd_integrate's

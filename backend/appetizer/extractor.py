@@ -2,53 +2,51 @@
 #
 # Derived from GearLever (c) mijorus, GPL-3.0.
 #
-# The AppImage is NEVER executed. Extraction order:
-#   1. pure-Python squashfs reader (squashfs.py), no external tool;
-#   2. `unsquashfs -o <offset>` when installed;
-#   3. `bsdtar` reading the squashfs stream at the offset.
+# The AppImage is NEVER executed. There is exactly one extraction method:
+# the pure-Python squashfs reader (squashfs.py), no external tool.
 #
-# The fallbacks fail closed: the listing is quota-checked before extraction,
-# the extracted tree is sanitized afterwards (escaping symlinks unlinked,
-# file-count/size quotas enforced) and _DirSource reads are containment
-# bound and never follow a final symlink.
+# There are no external fallbacks by design. A highly compressed AppImage
+# can expand far past any quota, so the only safe extraction is in-place:
+# per-file reads, size-capped, with nothing written to disk. An external
+# writer (unsquashfs/bsdtar) would materialise the full expanded tree
+# before any aggregate quota could be checked - exactly the hole this
+# module exists to close. An image the stdlib reader cannot parse is
+# refused outright rather than handed to an unquota-checkable writer.
 #
 # Icon discovery order (.DirIcon, then root <icon>, then hicolor) mirrors
 # GearLever's AppImageProvider._load_appimage_metadata.
 
-import glob
 import logging
 import os
 import re
 import shutil
-import stat
 import struct
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 from . import elf
 from .desktop_entry import DesktopEntry
 from .icon import sanitize_icon
 from .squashfs import SquashfsReader, SquashfsError
-from .utils import get_file_hash, run_command
+from .utils import get_file_hash
 
 MAX_ICON_BYTES = 8 * 1024 * 1024
 
-# Extraction quotas (aggregate, enforced on the pre-extraction listing
-# and again as a post-extraction backstop while sanitizing).
+# Extraction quotas (aggregate, enforced on the pre-extraction superblock
+# listing before anything reads the image).
 # LOCAL PATCH (upstream glasschan/appimage-for-omarchy#67): 20_000 is too low
 # for large runtime trees — Rayforge 1.14.0 carries 32,472 inodes. Raised to
-# 500_000 for headroom over whole-class Electron/Qt runtimes; the byte cap, the
-# post-extraction backstop and per-block decompress caps are unchanged, so an
-# extraction bomb is still bounded by 512 MiB of stored payload.
+# 500_000 for headroom over whole-class Electron/Qt runtimes; the byte cap and
+# per-block decompress caps are unchanged, so an extraction bomb is still
+# bounded by 512 MiB of stored payload.
 MAX_EXTRACT_FILES = 500_000
 MAX_EXTRACT_BYTES = 512 * 1024 * 1024
 
 # Shared total-failure verdict for _open_source.
-_CANNOT_EXTRACT = ('Could not extract the AppImage with any available '
-                   'method (stdlib squashfs reader, unsquashfs, bsdtar); '
-                   'the image uses an unsupported compression or is '
-                   'not a type-2 AppImage')
+_CANNOT_EXTRACT = ('Could not extract the AppImage (stdlib squashfs '
+                   'reader); the image uses an unsupported compression '
+                   'or is not a type-2 AppImage')
 
 # The desktop entry's Icon value is untrusted: name-based icon candidates
 # are only built for this strict shape (no separators, no traversal).
@@ -174,77 +172,6 @@ class _VfsSource:
             return None
 
 
-class _DirSource:
-    """File source backed by an already-extracted directory on disk
-    (unsquashfs / bsdtar fallbacks).
-
-    Containment: the root is resolved once, every path is joined against
-    it and its realpath must stay inside; violations read as nonexistent.
-    Reads never follow a final symlink (O_NOFOLLOW); callers that want
-    link resolution call resolve_symlink first."""
-
-    def __init__(self, root: str):
-        self.root = os.path.realpath(root)
-
-    def close(self):
-        pass  # temp dirs are cleaned up by cleanup_temp_dirs()
-
-    def _raw(self, path: str) -> str:
-        return os.path.join(self.root, path.lstrip('/'))
-
-    def _contained(self, path: str) -> Optional[str]:
-        """realpath of `path` when it stays inside root, else None."""
-        real = os.path.realpath(self._raw(path))
-        if real != self.root and not real.startswith(self.root + os.sep):
-            logging.debug('dir path escapes %s: %s', self.root, path)
-            return None
-        return real
-
-    def root_entries(self):
-        for name in os.listdir(self.root):
-            yield name
-
-    def exists(self, path: str) -> bool:
-        if not os.path.lexists(self._raw(path)):
-            return False
-        # a path whose final symlink escapes root does not exist for us
-        return self._contained(path) is not None
-
-    def is_symlink(self, path: str) -> bool:
-        return os.path.islink(self._raw(path))
-
-    def resolve_symlink(self, path: str) -> str:
-        real = self._contained(path)
-        if real is None or not os.path.exists(real):
-            return ''
-        return '/' + os.path.relpath(real, self.root)
-
-    def read(self, path: str, max_size: int = MAX_ICON_BYTES) -> Optional[bytes]:
-        if self._contained(path) is None:
-            return None
-        try:
-            # O_NOFOLLOW: never read through a final symlink; O_NONBLOCK
-            # keeps a planted FIFO from blocking the open, and the fstat
-            # regular-file check rejects it right after
-            fd = os.open(self._raw(path),
-                         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError as e:
-            logging.debug('dir read %s failed: %s', path, e)
-            return None
-        with os.fdopen(fd, 'rb') as f:
-            try:
-                st = os.fstat(f.fileno())
-                if not stat.S_ISREG(st.st_mode):
-                    return None
-                if st.st_size > max_size:
-                    return None
-                # read at most max_size even if the file races upward
-                return f.read(max_size)
-            except OSError as e:
-                logging.debug('dir read %s failed: %s', path, e)
-                return None
-
-
 @dataclass
 class ExtractedAppImage:
     extraction_folder: str = ''
@@ -290,62 +217,16 @@ def _enforce_quotas(files: int, total_bytes: int):
                             f'(max {MAX_EXTRACT_BYTES})')
 
 
-def _sanitize_extracted(root: str):
-    """Post-extraction backstop: unlink symlinks whose target escapes
-    `root` (file AND directory symlinks, since os.walk reports the latter
-    in dirnames) and enforce the aggregate quotas while walking."""
-    def _bust(reason: str):
-        shutil.rmtree(root, ignore_errors=True)
-        raise SquashfsError('extraction quota exceeded ' + reason)
-
-    files = 0
-    total_bytes = 0
-
-    def _count():
-        nonlocal files
-        files += 1
-        if files > MAX_EXTRACT_FILES:
-            _bust(f'(more than {MAX_EXTRACT_FILES} files)')
-
-    def _is_escaping_link(path: str) -> bool:
-        if not os.path.islink(path):
-            return False
-        real = os.path.realpath(path)
-        if real == root or real.startswith(root + os.sep):
-            return False
-        logging.warning('removing symlink escaping %s: %s', root, path)
-        try:
-            os.unlink(path)
-        except OSError as e:
-            logging.warning('could not unlink %s: %s', path, e)
-        return True
-
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        kept_dirs = []
-        for name in dirnames:
-            path = os.path.join(dirpath, name)
-            _count()
-            if not _is_escaping_link(path):
-                kept_dirs.append(name)
-        # walk descends into dirnames: prune the unlinked escapes
-        dirnames[:] = kept_dirs
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            _count()
-            try:
-                st = os.lstat(path)
-            except OSError:
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                _is_escaping_link(path)
-            elif stat.S_ISREG(st.st_mode):
-                total_bytes += st.st_size
-                if total_bytes > MAX_EXTRACT_BYTES:
-                    _bust(f'(more than {MAX_EXTRACT_BYTES} bytes)')
-
-
 def _open_source(appimage_path: str) -> tuple:
-    """Return (source, extracted_dir_or_None). Raises on total failure."""
+    """Return (source, None). Raises on total failure.
+
+    The stdlib reader is the only extraction method: the only safe way to
+    read an untrusted image is in place (per-file, size-capped, nothing
+    written to disk). There is deliberately no external-extractor fallback:
+    it would materialise the whole expanded tree before any aggregate
+    quota could be checked. An image the stdlib reader cannot parse is
+    refused outright — it is not a type-2 AppImage the stdlib can bound.
+    """
     # Quota preflight from the superblock BEFORE anything reads the image:
     # one verdict shared by every path, the stdlib VFS reader included.
     # An unreadable superblock means the image cannot be quota-checked at
@@ -363,41 +244,11 @@ def _open_source(appimage_path: str) -> tuple:
 
     try:
         return _VfsSource(appimage_path), None
-    except (SquashfsError, struct.error, ValueError) as e:
-        logging.info('stdlib squashfs reader failed (%s); trying external '
-                     'extractors', e)
-
-    extracted_dir = None
-
-    if shutil.which('unsquashfs'):
-        extracted_dir = new_temp_dir('unsquashfs-')
-        try:
-            run_command(['unsquashfs', '-no-progress', '-f',
-                         '-o', str(offset), '-d', extracted_dir,
-                         appimage_path], timeout=600)
-            _sanitize_extracted(extracted_dir)
-            return _DirSource(extracted_dir), extracted_dir
-        except Exception as e:
-            logging.warning('unsquashfs failed: %s', e)
-            shutil.rmtree(extracted_dir, ignore_errors=True)
-            extracted_dir = None
-
-    if shutil.which('bsdtar'):
-        extracted_dir = new_temp_dir('bsdtar-')
-        try:
-            with open(appimage_path, 'rb') as f:
-                f.seek(offset)
-                run_command(['bsdtar', '-x', '-C', extracted_dir, '-f', '-'],
-                            stdin=f, timeout=600)
-            _sanitize_extracted(extracted_dir)
-            return _DirSource(extracted_dir), extracted_dir
-        except Exception as e:
-            logging.warning('bsdtar failed: %s', e)
-            shutil.rmtree(extracted_dir, ignore_errors=True)
-            extracted_dir = None
-
-    raise SquashfsError(_CANNOT_EXTRACT)
-
+    except (SquashfsError, struct.error, ValueError, OSError) as e:
+        logging.info('stdlib squashfs reader failed (%s); refusing '
+                     'rather than handing the image to an unbounded '
+                     'external writer', e)
+        raise SquashfsError(_CANNOT_EXTRACT) from e
 
 def _find_desktop_file(source) -> tuple:
     """First parseable root-level *.desktop entry: (name, entry)."""
@@ -480,8 +331,8 @@ def _find_icon(source, icon_name: str) -> Optional[bytes]:
             continue
         # name-based candidates may themselves be in-root symlinks (a
         # common layout: /icon.png -> usr/share/icons/app.png).
-        # _DirSource.read never reads through a final symlink, so resolve
-        # the chain first (containment enforced inside resolve_symlink)
+        # read never follows a final symlink, so resolve the chain first
+        # (containment enforced inside resolve_symlink)
         read_path = path
         if source.is_symlink(path):
             target = source.resolve_symlink(path)

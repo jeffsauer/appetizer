@@ -1,17 +1,15 @@
 # test_extractor.py — extraction hardening tests: icon-name
-# sanitization, _DirSource containment, extraction quotas. Hermetic.
+# sanitization, in-place VFS extraction, extraction quotas. Hermetic.
 #
 # Derived from GearLever (c) mijorus, GPL-3.0. Test suite written for
 # this plugin; integration behaviour verified against GearLever upstream.
 
 import os
-import shutil
-import stat
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
+import helpers  # noqa: F401  — puts backend/ on sys.path (as the other suites do)
 from appetizer import extractor
 from appetizer.squashfs import SquashfsError
 
@@ -106,149 +104,24 @@ class FindIconTests(unittest.TestCase):
         self.assertEqual(data, PNG)
         self.assertIn('/share/icons/app.png', source.probed)
 
-    def test_dirsource_follows_inroot_symlinked_root_icon(self):
+    def test_find_icon_follows_inroot_symlinked_root_icon(self):
         # a root-level icon that is a symlink inside the image (the
         # common /icon.png -> usr/share/icons/app.png layout) must be
-        # found on the _DirSource path too — _VfsSource follows it, and
-        # reads never go *through* a final symlink, so the candidate is
-        # resolved first (containment enforced inside resolve_symlink)
-        root = tempfile.mkdtemp(prefix='iconlink-')
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        os.makedirs(os.path.join(root, 'usr', 'share', 'icons'))
-        Path(root, 'usr', 'share', 'icons', 'app.png').write_bytes(PNG)
-        os.symlink('usr/share/icons/app.png', os.path.join(root, 'icon.png'))
-
-        source = extractor._DirSource(root)
+        # found — reads never go *through* a final symlink, so the
+        # candidate is resolved first (containment enforced inside
+        # resolve_symlink)
+        source = _FakeSource(
+            {'/usr/share/icons/app.png': PNG},
+            {'/icon.png': '/usr/share/icons/app.png'})
         self.assertEqual(extractor._find_icon(source, 'icon'), PNG)
 
 
-class DirSourceTests(unittest.TestCase):
-    def setUp(self):
-        self.root = tempfile.mkdtemp(prefix='dirsource-')
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-        self.addCleanup(os.chdir, os.getcwd())
-        Path(self.root, 'good.png').write_bytes(PNG)
-        # a symlink pointing OUTSIDE the root
-        os.symlink('/etc/passwd', os.path.join(self.root, 'evil.png'))
-        # a symlink pointing INSIDE the root
-        os.symlink('good.png', os.path.join(self.root, 'linked.png'))
-
-    def _source(self):
-        return extractor._DirSource(self.root)
-
-    def test_symlink_escaping_root_does_not_exist(self):
-        source = self._source()
-        self.assertFalse(source.exists('/evil.png'))
-
-    def test_symlink_escaping_root_read_is_none(self):
-        source = self._source()
-        self.assertIsNone(source.read('/evil.png'))
-
-    def test_symlink_escaping_root_resolves_to_empty(self):
-        source = self._source()
-        self.assertEqual(source.resolve_symlink('/evil.png'), '')
-
-    def test_traversal_path_is_nonexistent(self):
-        source = self._source()
-        self.assertFalse(source.exists('../outside.txt'))
-        self.assertIsNone(source.read('../outside.txt'))
-        self.assertIsNone(source.read('/../etc/passwd'))
-
-    def test_regular_file_reads(self):
-        source = self._source()
-        self.assertTrue(source.exists('/good.png'))
-        self.assertEqual(source.read('/good.png'), PNG)
-
-    def test_symlink_inside_root_read_requires_explicit_resolution(self):
-        # reads never follow a symlink: resolve_symlink + re-read instead
-        source = self._source()
-        self.assertTrue(source.is_symlink('/linked.png'))
-        self.assertIsNone(source.read('/linked.png'))
-        target = source.resolve_symlink('/linked.png')
-        self.assertEqual(target, '/good.png')
-        self.assertEqual(source.read(target), PNG)
-
-    def test_max_size_is_enforced(self):
-        source = self._source()
-        self.assertIsNone(source.read('/good.png', max_size=2))
-
-    def test_fifo_is_not_read(self):
-        os.mkfifo(os.path.join(self.root, 'pipe'))
-        source = self._source()
-        self.assertTrue(source.exists('/pipe'))
-        self.assertIsNone(source.read('/pipe'))
-
-
-class SanitizeExtractedTests(unittest.TestCase):
-    def setUp(self):
-        self.root = tempfile.mkdtemp(prefix='sanitize-')
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-
-    def test_escaping_symlink_is_unlinked(self):
-        os.symlink('/etc/passwd', os.path.join(self.root, 'evil.png'))
-        Path(self.root, 'ok.png').write_bytes(PNG)
-
-        extractor._sanitize_extracted(self.root)
-
-        self.assertFalse(os.path.lexists(os.path.join(self.root,
-                                                      'evil.png')))
-        self.assertTrue(os.path.exists(os.path.join(self.root, 'ok.png')))
-
-    def test_inside_symlink_is_kept(self):
-        Path(self.root, 'ok.png').write_bytes(PNG)
-        os.symlink('ok.png', os.path.join(self.root, 'linked.png'))
-
-        extractor._sanitize_extracted(self.root)
-
-        self.assertTrue(os.path.islink(os.path.join(self.root,
-                                                    'linked.png')))
-
-    def test_escaping_dir_symlink_is_unlinked(self):
-        # os.walk reports directory symlinks in dirnames; they must not
-        # survive sanitization (walk would otherwise descend out of root)
-        os.makedirs(os.path.join(self.root, 'sub'))
-        Path(self.root, 'sub', 'ok.png').write_bytes(PNG)
-        os.symlink('/etc', os.path.join(self.root, 'sub', 'evil-dir'))
-
-        extractor._sanitize_extracted(self.root)
-
-        self.assertFalse(os.path.lexists(os.path.join(self.root, 'sub',
-                                                      'evil-dir')))
-        self.assertTrue(os.path.exists(os.path.join(self.root, 'sub',
-                                                    'ok.png')))
-
-    def test_directory_entries_count_toward_quota(self):
-        # directories count as entries too: enough of them bust the
-        # file-count quota even without any regular file
-        for i in range(4):
-            os.makedirs(os.path.join(self.root, f'd{i}'))
-        with mock.patch.object(extractor, 'MAX_EXTRACT_FILES', 2):
-            with self.assertRaisesRegex(SquashfsError, 'quota'):
-                extractor._sanitize_extracted(self.root)
-        self.assertFalse(os.path.exists(self.root))
-
-    def test_file_count_quota_backstop(self):
-        for i in range(5):
-            Path(self.root, f'f{i}').write_bytes(b'x')
-        with mock.patch.object(extractor, 'MAX_EXTRACT_FILES', 3):
-            with self.assertRaisesRegex(SquashfsError, 'quota'):
-                extractor._sanitize_extracted(self.root)
-        # the over-quota tree was removed
-        self.assertFalse(os.path.exists(self.root))
-
-    def test_total_size_quota_backstop(self):
-        for i in range(3):
-            Path(self.root, f'f{i}').write_bytes(b'x' * 100)
-        with mock.patch.object(extractor, 'MAX_EXTRACT_BYTES', 128):
-            with self.assertRaisesRegex(SquashfsError, 'quota'):
-                extractor._sanitize_extracted(self.root)
-        self.assertFalse(os.path.exists(self.root))
-
-
 class SuperblockQuotaTests(unittest.TestCase):
-    """Rounds 4-5: the external-extraction quota preflight reads the
-    squashfs superblock (binary metadata, immune to entry-name injection)
-    and any image that cannot be quota-checked is refused outright."""
+    """The extraction quota preflight reads the squashfs superblock
+    (binary metadata, immune to entry-name injection) and any image that
+    cannot be quota-checked is refused outright. The stdlib reader is the
+    only extraction method — there is no external fallback, so a stdlib
+    failure is a hard refusal, not a fallback trigger."""
 
     def test_quota_enforcement_raises(self):
         with self.assertRaisesRegex(SquashfsError, 'quota'):
@@ -259,90 +132,56 @@ class SuperblockQuotaTests(unittest.TestCase):
         extractor._enforce_quotas(1, 1)
 
     def _garbage_appimage(self) -> str:
-        """A file that fails the stdlib squashfs reader (so _open_source
-        falls through to the external extractors)."""
+        """A file that fails the stdlib squashfs reader."""
         fd, path = tempfile.mkstemp(prefix='garbage-', suffix='.appimage')
         with os.fdopen(fd, 'wb') as f:
             f.write(b'\x00' * 64)
         self.addCleanup(os.unlink, path)
         return path
 
-    def _fake_reader(self, inode_count=3, bytes_used_total=1000,
-                     error=None):
-        reader = mock.Mock()
-        reader.inode_count = inode_count
-        reader.bytes_used_total = bytes_used_total
-        if error is not None:
-            return mock.Mock(side_effect=error)
-        return mock.Mock(return_value=reader)
-
-    def _open_source(self, path, reader_mock):
-        # the stdlib reader fails first (as it does for images the
-        # external extractors exist for), then the superblock preflight
-        # and the external tools take over
-        calls = []
-
-        def fake_run_command(command, **kwargs):
-            calls.append(command)
-            return mock.Mock(returncode=0, stdout=b'', stderr=b'')
-
-        with mock.patch.object(extractor, '_VfsSource',
-                               side_effect=SquashfsError('stdlib failed')), \
+    def test_vfs_failure_refuses_instead_of_external_extraction(self):
+        # fail closed: the stdlib reader failing is a hard refusal — the
+        # image must never be handed to an unbounded external writer
+        path = self._garbage_appimage()
+        with mock.patch.object(extractor, '_superblock_quota',
+                               return_value=(3, 1000)), \
                 mock.patch.object(extractor.elf, 'get_squashfs_offset',
                                   return_value=0), \
-                mock.patch.object(extractor.shutil, 'which',
-                                  return_value='/usr/bin/unsquashfs'), \
-                mock.patch.object(extractor, 'run_command',
-                                  side_effect=fake_run_command), \
-                mock.patch.object(extractor, 'SquashfsReader', reader_mock):
-            result = extractor._open_source(path), calls
-        return result
-
-    def test_unreadable_superblock_refuses_external_extraction(self):
-        # fail closed: a superblock we cannot read means the image cannot
-        # be quota-checked — no extraction command may ever run
-        path = self._garbage_appimage()
-        reader = self._fake_reader(error=SquashfsError('bad magic'))
-        with self.assertRaisesRegex(SquashfsError, 'superblock'):
-            self._open_source(path, reader)
-
-    def test_non_elf_refuses_without_extraction_commands(self):
-        # the offset lookup fails on real (unmocked) garbage: the
-        # total-failure verdict fires before any command could run
-        path = self._garbage_appimage()
-        calls = []
-
-        def fake_run_command(command, **kwargs):
-            calls.append(command)
-            return mock.Mock(returncode=0, stdout=b'', stderr=b'')
-
-        with mock.patch.object(extractor.shutil, 'which',
-                               return_value='/usr/bin/unsquashfs'), \
-                mock.patch.object(extractor, 'run_command',
-                                  side_effect=fake_run_command):
-            with self.assertRaisesRegex(SquashfsError, 'Could not extract'):
+                mock.patch.object(extractor, '_VfsSource',
+                                  side_effect=SquashfsError('stdlib failed')):
+            with self.assertRaisesRegex(SquashfsError,
+                                         'Could not extract'):
                 extractor._open_source(path)
-        self.assertEqual(calls, [])
 
-    def test_superblock_preflight_passes_through_to_extraction(self):
+    def test_unreadable_superblock_refuses_extraction(self):
+        # fail closed: a superblock we cannot read means the image cannot
+        # be quota-checked
         path = self._garbage_appimage()
-        source, calls = self._open_source(
-            path, self._fake_reader(inode_count=3, bytes_used_total=1000))
-        self.assertIsNotNone(source)
-        # exactly one command ran — the extraction; no listing preflight
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], 'unsquashfs')
-        self.assertNotIn('-ls', calls[0])
+        reader = mock.Mock(side_effect=SquashfsError('bad magic'))
+        with mock.patch.object(extractor.elf, 'get_squashfs_offset',
+                               return_value=0), \
+                mock.patch.object(extractor, 'SquashfsReader', reader):
+            with self.assertRaisesRegex(SquashfsError, 'superblock'):
+                extractor._open_source(path)
+
+    def test_non_elf_refuses(self):
+        # the offset lookup fails on real (unmocked) garbage: the
+        # total-failure verdict fires
+        path = self._garbage_appimage()
+        with self.assertRaisesRegex(SquashfsError, 'Could not extract'):
+            extractor._open_source(path)
 
     def test_superblock_quota_exceeded_refuses_extraction(self):
         path = self._garbage_appimage()
-        reader = self._fake_reader(
-            bytes_used_total=extractor.MAX_EXTRACT_BYTES + 1)
-        with self.assertRaisesRegex(SquashfsError, 'quota'):
-            self._open_source(path, reader)
+        with mock.patch.object(extractor, '_superblock_quota',
+                               return_value=(3, extractor.MAX_EXTRACT_BYTES + 1)), \
+                mock.patch.object(extractor.elf, 'get_squashfs_offset',
+                                  return_value=0):
+            with self.assertRaisesRegex(SquashfsError, 'quota'):
+                extractor._open_source(path)
 
     def test_vfs_path_gated_by_superblock_quota(self):
-        # round-6: the stdlib VFS reader used to return BEFORE the quota
+        # the stdlib VFS reader used to return BEFORE the quota
         # preflight — every path now passes the same gate first
         path = self._garbage_appimage()
         vfs = mock.Mock()
@@ -355,6 +194,18 @@ class SuperblockQuotaTests(unittest.TestCase):
             with self.assertRaisesRegex(SquashfsError, 'quota'):
                 extractor._open_source(path)
         vfs.assert_not_called()
+
+    def test_vfs_path_succeeds(self):
+        path = self._garbage_appimage()
+        vfs = mock.Mock()
+        with mock.patch.object(extractor, '_superblock_quota',
+                               return_value=(3, 1000)), \
+                mock.patch.object(extractor, '_VfsSource', return_value=vfs), \
+                mock.patch.object(extractor.elf, 'get_squashfs_offset',
+                                  return_value=0):
+            source, tmp_folder = extractor._open_source(path)
+        self.assertIs(source, vfs)
+        self.assertIsNone(tmp_folder)
 
 
 if __name__ == '__main__':
