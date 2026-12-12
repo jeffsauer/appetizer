@@ -66,6 +66,17 @@ class UnsupportedCompression(SquashfsError):
     pass
 
 
+class _NeedsSpan(Exception):
+    """_parse_inode: the window given did not cover the whole inode.
+
+    Carries the span (in bytes after `pos`) the caller must re-read with.
+    """
+
+    def __init__(self, span):
+        super().__init__(f'inode needs {span} bytes of metadata')
+        self.span = span
+
+
 def _zstd_available():
     try:
         from compression import zstd  # noqa: F401  Python >= 3.14 (PEP 784)
@@ -319,21 +330,13 @@ class SquashfsReader:
     def _read_inode(self, ref: int) -> _Inode:
         block_offset = ref >> 16
         pos = ref & 0xFFFF
+        # 64-byte window: enough for the 16-byte header plus the REG/LREG
+        # payload (16/40 bytes) so _parse_inode can compute the span it needs.
         buf, _ = self._stream(self.inode_table_start, block_offset, pos + 64)
-        node = self._parse_inode(buf, pos)
-
-        # the block list of large regular files (and long symlink targets)
-        # can extend past the first metadata block; re-read with the full
-        # span if the initial 64-byte window was not enough
-        span = None
-        if node.type == REG and node.block_list:
-            span = 16 + 16 + 4 * len(node.block_list)
-        elif node.type == LREG and node.block_list:
-            span = 16 + 40 + 4 * len(node.block_list)
-        elif node.type in (SYMLINK, LSYMLINK) and node.file_size:
-            span = 16 + 8 + (4 if node.type == LSYMLINK else 0) + node.file_size
-
-        if span and pos + span > len(buf):
+        try:
+            return self._parse_inode(buf, pos)
+        except _NeedsSpan as e:
+            span = e.span
             if span > SQUASHFS_MAX_INODE_SPAN:
                 # symlink targets and block lists are the only span
                 # drivers; both have spec limits far below this
@@ -342,9 +345,7 @@ class SquashfsReader:
                     f'{SQUASHFS_MAX_INODE_SPAN}) — malformed or hostile')
             buf, _ = self._stream(self.inode_table_start, block_offset,
                                   pos + span)
-            node = self._parse_inode(buf, pos)
-
-        return node
+            return self._parse_inode(buf, pos)
 
     def _parse_inode(self, data: bytes, pos: int) -> _Inode:
         node = _Inode()
@@ -370,6 +371,8 @@ class SquashfsReader:
                 raise SquashfsError(f'symlink target {size} bytes exceeds '
                                     f'{SQUASHFS_MAX_SYMLINK_TARGET} — '
                                     'malformed by construction')
+            if pos + size > len(data):
+                raise _NeedsSpan(16 + 8 + (4 if t == LSYMLINK else 0) + size)
             node.target = data[pos:pos + size].decode('utf-8', 'replace')
             node.file_size = size
         elif t in (REG, LREG):
@@ -388,6 +391,10 @@ class SquashfsReader:
             else:
                 count = node.file_size // self.block_size
 
+            if pos + 4 * count > len(data):
+                # the block list runs past the window we were given; re-read
+                # with the full span
+                raise _NeedsSpan(16 + (16 if t == REG else 40) + 4 * count)
             node.block_list = list(struct.unpack_from(
                 f'<{count}I', data, pos)) if count else []
             # blocks_start is a byte offset from the start of the squashfs

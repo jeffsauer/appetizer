@@ -184,16 +184,16 @@ class AccumulationBoundTests(unittest.TestCase):
 
     def test_inode_span_over_cap_refused(self):
         from appetizer.squashfs import SQUASHFS_MAX_INODE_SPAN
-        # a symlink whose declared target inflates the span past the cap:
-        # the ref must be refused before _stream decompresses the chain
-        node = mock.Mock()
-        node.type = 3  # SYMLINK
-        node.block_list = []
-        node.file_size = SQUASHFS_MAX_INODE_SPAN * 16
-        stream = mock.Mock(return_value=(b'\x00' * 64, 0))
-        with mock.patch.object(self.reader, '_parse_inode',
-                               return_value=node), \
-                mock.patch.object(self.reader, '_stream', stream):
+        # an LREG whose block list needs far more than the cap: the ref
+        # must be refused before _stream re-reads the full span
+        file_size = 70_000 * (1 << 20)  # count = 70_000 blocks
+        raw = struct.pack('<HHHHII', 9, 432, 0, 0, 1792077447, 4)
+        raw += struct.pack('<QQQIII', 96, file_size, 0, 1,
+                           0xFFFFFFFF, 0)
+        raw += struct.pack('<I', 0)  # xattr id
+        stream = mock.Mock(
+            side_effect=lambda start, bo, min_end: (raw[:min_end], 0))
+        with mock.patch.object(self.reader, '_stream', stream):
             with self.assertRaisesRegex(SquashfsError, 'inode spans'):
                 self.reader._read_inode(0)
         self.assertEqual(stream.call_count, 1)  # first window only
@@ -224,6 +224,41 @@ class AccumulationBoundTests(unittest.TestCase):
         self.assertLessEqual(len(self.reader._stream_cache),
                              SQUASHFS_MAX_CACHED_STREAMS)
 
+
+
+class SymlinkContainmentTests(unittest.TestCase):
+    """Regression: a symlink target that would escape the image root is
+    normalized BACK inside the image — it can never resolve to a host
+    path."""
+
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(prefix='sym-', suffix='.img')
+        os.close(fd)
+        _write_superblock(self.path)
+        self.reader = SquashfsReader(self.path, 0)
+        self.addCleanup(self.reader.close)
+        self.addCleanup(os.unlink, self.path)
+
+    def test_symlink_escaping_root_is_contained(self):
+        from appetizer.squashfs import _Inode, DIR, SYMLINK
+        root = _Inode()
+        root.type = DIR
+        root.start_block = 0
+        root.file_size = 0
+        root.offset = 0
+        root.parent = 0
+        link = _Inode()
+        link.type = SYMLINK
+        link.target = '../../etc/passwd'
+        link.file_size = 18
+        with mock.patch.object(self.reader, '_read_inode',
+                               side_effect=lambda ref: root if ref == 0 else link), \
+                mock.patch.object(self.reader, '_read_dir',
+                                  side_effect=lambda node: [('link', 1, 3)]):
+            # escapes the root by construction — the host /etc/passwd
+            # must never be reached; the lookup dies inside the image
+            with self.assertRaises(FileNotFoundError):
+                self.reader._resolve('/link')
 
 
 class LregInodeTests(unittest.TestCase):
@@ -267,19 +302,23 @@ class LregInodeTests(unittest.TestCase):
         self.assertEqual(node.block_list, [16908288, 16801771])
 
     def test_lreg_span_includes_xattr_id(self):
-        node = mock.Mock()
-        node.type = 9  # LREG
-        node.block_list = [1, 2, 3]  # 3 entries -> 16 + 40 + 12 = 68 byte span
-        node.file_size = 1
+        # 3-entry block list (span = 16 + 40 + 12 = 68 bytes): the first
+        # 64-byte window is too small, so _read_inode re-reads with the
+        # full span, which the xattr id must be included in
+        raw = struct.pack('<HHHHII', 9, 432, 0, 0, 1792077447, 4)
+        raw += struct.pack('<QQQIII', 96, 3 * 131072, 0, 1,
+                           0xFFFFFFFF, 0)
+        raw += struct.pack('<I', 0)  # xattr id
+        raw += struct.pack('<III', 16908288, 16801771, 16707265)
+        self.assertEqual(len(raw), 68)
         stream = mock.Mock(
-            side_effect=lambda start, bo, min_end: (b'\x00' * min_end, 0))
-        with mock.patch.object(self.reader, '_parse_inode',
-                               return_value=node), \
-                mock.patch.object(self.reader, '_stream', stream):
-            self.reader._read_inode(0)
+            side_effect=lambda start, bo, min_end: (raw[:min_end], 0))
+        with mock.patch.object(self.reader, '_stream', stream):
+            node = self.reader._read_inode(0)
         # first 64-byte window, then a re-read spanning the full block list
         self.assertEqual(stream.call_count, 2)
         self.assertEqual(stream.call_args_list[1][0][2], 68)
+        self.assertEqual(node.block_list, [16908288, 16801771, 16707265])
 
 
 if __name__ == '__main__':
