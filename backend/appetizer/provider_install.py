@@ -143,8 +143,9 @@ class InstallMixin:
         `commit_install` performs every write."""
         extracted_appimage = self._load_appimage_metadata(el)
 
-        # A root-level .desktop is mandatory: its Exec arguments and its
-        # Icon drive the installed entry, so it is checked BEFORE any write.
+        # A parseable .desktop is mandatory: its Exec arguments and its
+        # Icon drive the installed entry, so it is checked BEFORE any write
+        # (root-level first, /usr/share/applications/ fallback).
         if extracted_appimage.desktop_entry is None \
                 or not extracted_appimage.desktop_file:
             raise InternalError(

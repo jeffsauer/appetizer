@@ -132,6 +132,14 @@ class _VfsSource:
         for name, _ref, _type in self.reader.list_dir(self.root):
             yield name
 
+    def list_dir(self, path):
+        """Names of the entries in an in-image directory, in the
+        reader's own order. Empty when the directory is missing."""
+        try:
+            return [name for name, _ref, _type in self.reader.list_dir(path)]
+        except (SquashfsError, FileNotFoundError):
+            return []
+
     def exists(self, path: str) -> bool:
         try:
             self.reader._resolve(path, follow_final_symlink=False)
@@ -250,20 +258,47 @@ def _open_source(appimage_path: str) -> tuple:
                      'external writer', e)
         raise SquashfsError(_CANNOT_EXTRACT) from e
 
+def _parse_desktop_data(data):
+    """One desktop-entry blob → a parsed entry with a Name, or None."""
+    if not data or not looks_like_desktop(data):
+        return None
+    try:
+        entry = DesktopEntry(content=data.decode('utf-8',
+                                                errors='replace'))
+    except Exception:
+        return None
+    if not entry.getName():
+        return None
+    return entry
+
+
 def _find_desktop_file(source) -> tuple:
-    """First parseable root-level *.desktop entry: (name, entry)."""
+    """First parseable desktop entry: (name, entry).
+
+    Root-level *.desktop entries are authoritative — a root symlink that
+    resolves is the normal AppDir shape and wins. If none yields a
+    parseable entry, fall back to /usr/share/applications/*.desktop (the
+    standard in-image location for entries the root symlinks point at).
+    Only the first sorted parseable fallback is picked; everything
+    downstream still treats it as untrusted metadata.
+    """
     for name in sorted(source.root_entries()):
         if not name.endswith('.desktop'):
             continue
-        data = source.read('/' + name, max_size=256 * 1024)
-        if data and looks_like_desktop(data):
-            try:
-                entry = DesktopEntry(content=data.decode('utf-8',
-                                                         errors='replace'))
-            except Exception:
-                continue
-            if entry.getName():
-                return name, entry
+        entry = _parse_desktop_data(source.read('/' + name,
+                                                max_size=256 * 1024))
+        if entry is not None:
+            return name, entry
+    list_dir = getattr(source, 'list_dir', None)
+    if list_dir is None:
+        return None, None
+    for name in sorted(list_dir('/usr/share/applications')):
+        if not name.endswith('.desktop'):
+            continue
+        entry = _parse_desktop_data(source.read(
+            '/usr/share/applications/' + name, max_size=256 * 1024))
+        if entry is not None:
+            return name, entry
     return None, None
 
 
@@ -357,7 +392,8 @@ def _find_icon(source, icon_name: str) -> Optional[bytes]:
 
 def read_desktop_entry_in_place(appimage_path: str) -> tuple:
     """(name, version) read straight from the embedded desktop entry,
-    fully in place: only the root-level *.desktop files are read, size
+    fully in place: the root-level *.desktop files (and, when none is
+    parseable, the /usr/share/applications/ fallback) are read, size
     capped, in memory. Nothing is extracted to disk, no external tool
     runs, and the AppImage is never executed. Used by
     --preview-integrate.
@@ -395,7 +431,8 @@ def read_icon_in_place(appimage_path: str) -> Optional[bytes]:
     """The sanitised icon bytes the AppImage ships, or None when it ships
     none.
 
-    Fully in place: only the root-level .desktop file and the icon it
+    Fully in place: only the desktop entry (root-level, or the
+    /usr/share/applications/ fallback when none parses) and the icon it
     implies are read, size capped, in memory — nothing is extracted to
     disk, no external tool runs, and the AppImage is never executed.
     The same discovery order and sanitisation the install path uses

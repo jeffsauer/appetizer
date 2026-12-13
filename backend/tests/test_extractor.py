@@ -210,3 +210,111 @@ class SuperblockQuotaTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FindDesktopFileTests(unittest.TestCase):
+    """Root-level entries stay authoritative; the /usr/share/applications/
+    fallback fires only when no root entry parses."""
+
+    class _Source(_FakeSource):
+        def __init__(self, files=None, symlinks=None, fallback=None):
+            super().__init__(files, symlinks)
+            self.fallback = fallback or {}  # path -> bytes, under /usr/share/applications
+
+        def root_entries(self):
+            return iter(sorted(p.lstrip('/') for p in self.files
+                              if '/' not in p.lstrip('/')))
+
+        def list_dir(self, path):
+            if path != '/usr/share/applications':
+                return []
+            return [p.split('/')[-1] for p in self.fallback]
+
+        def read(self, path, max_size=None):
+            self.probed.append(path)
+            if path.startswith('/usr/share/applications/'):
+                return self.fallback.get(path)
+            return self.files.get(path)
+
+    def _root_image(self):
+        return self._Source(files={
+            '/good.desktop': ('[Desktop Entry]\nName=Good\n'
+                              'Type=Application\n').encode(),
+        })
+
+    def test_root_entry_wins_over_fallback(self):
+        src = self._Source(
+            files={'/good.desktop': ('[Desktop Entry]\nName=Root\n'
+                                     'Type=Application\n').encode()},
+            fallback={'/usr/share/applications/fallback.desktop':
+                      ('[Desktop Entry]\nName=Fallback\n'
+                       'Type=Application\n').encode()})
+        name, entry = extractor._find_desktop_file(src)
+        self.assertEqual(entry.getName(), 'Root')
+
+    def test_fallback_used_when_root_is_broken(self):
+        src = self._Source(
+            files={'/broken.desktop': b''},
+            fallback={'/usr/share/applications/HelixNotes.desktop':
+                      ('[Desktop Entry]\nName=HelixNotes\n'
+                       'Type=Application\n').encode()})
+        name, entry = extractor._find_desktop_file(src)
+        self.assertEqual(entry.getName(), 'HelixNotes')
+        self.assertEqual(name, 'HelixNotes.desktop')
+
+    def test_no_root_no_fallback_returns_nothing(self):
+        src = self._Source(files={'/broken.desktop': b''})
+        name, entry = extractor._find_desktop_file(src)
+        self.assertIsNone(name)
+        self.assertIsNone(entry)
+
+    def test_fallback_skips_unparseable_entries(self):
+        src = self._Source(
+            fallback={
+                '/usr/share/applications/a-bad.desktop': b'not a desktop\n',
+                '/usr/share/applications/b-good.desktop':
+                    ('[Desktop Entry]\nName=Good\nType=Application\n'
+                     ).encode(),
+            })
+        name, entry = extractor._find_desktop_file(src)
+        self.assertEqual(entry.getName(), 'Good')
+        self.assertEqual(name, 'b-good.desktop')
+
+    def test_fallback_picks_first_sorted_parseable(self):
+        src = self._Source(
+            fallback={
+                '/usr/share/applications/aaa-good.desktop':
+                    ('[Desktop Entry]\nName=Aaa\nType=Application\n'
+                     ).encode(),
+                '/usr/share/applications/bbb-good.desktop':
+                    ('[Desktop Entry]\nName=Bbb\nType=Application\n'
+                     ).encode(),
+            })
+        name, entry = extractor._find_desktop_file(src)
+        self.assertEqual(entry.getName(), 'Aaa')
+
+    def test_root_entry_returned_with_name_not_fallback_path(self):
+        src = self._Source(
+            files={'/good.desktop': ('[Desktop Entry]\nName=Root\n'
+                                     'Type=Application\n').encode()},
+            fallback={'/usr/share/applications/fallback.desktop':
+                      ('[Desktop Entry]\nName=Fallback\n'
+                       'Type=Application\n').encode()})
+        name, entry = extractor._find_desktop_file(src)
+        self.assertEqual(name, 'good.desktop')
+
+    def test_root_symlink_winner_is_used_even_when_fallback_also_parses(self):
+        # A root symlink is read through the same file-read path; only a
+        # parseable root entry wins regardless of the fallback.
+        src = self._Source(
+            files={'/real.desktop': ('[Desktop Entry]\nName=Real\n'
+                                     'Type=Application\n').encode()},
+            symlinks={'/real.desktop': '/usr/share/applications/x.desktop'},
+            fallback={'/usr/share/applications/x.desktop':
+                      ('[Desktop Entry]\nName=X\nType=Application\n'
+                       ).encode()})
+        # Simulate a root-level symlink whose target is the fallback file.
+        src.files['/real.desktop'] = ('[Desktop Entry]\nName=Real\n'
+                                      'Type=Application\n').encode()
+        name, entry = extractor._find_desktop_file(src)
+        self.assertEqual(entry.getName(), 'Real')
