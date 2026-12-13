@@ -462,10 +462,11 @@ No positional arguments are accepted — the scan decides what goes.
   inside the managed folder, else a live entry inside the managed folder;
   a group with no live, in-folder entry is deleted whole.
 - **Out-of-folder**: the entry's resolved `.appimage` target lives outside
-  the managed folder — the plugin manages only that folder, so the entry
-  is removed whatever else the scan knows about it (the folder rule beats
-  the stale and duplicate reasons). The AppImage file itself is never
-  touched.
+  the managed folder — the plugin manages only the managed folder, so
+  these entries are never removed whatever else the scan knows about them.
+  They are reported (in the scan and, for grouped entries, in `kept` with
+  reason `not-managed`) but never deleted. The AppImage file itself is
+  never touched.
 
 Removal uses the same surgical rules as `--remove-duplicate`: the
 `.desktop` file always; plugin-owned entries also lose their plugin-owned
@@ -481,9 +482,9 @@ are never refused.
 
 The settings card calls this verb when `appimages_default_folder` changes:
 the menu follows the folder the setting now names — every entry whose
-target is outside the new folder is removed (trashed, never deleted),
-the remaining entries are verified and re-pointed, and the listing is
-re-read afterwards.
+target is outside the new folder is reported but never removed (the
+plugin manages only the folder itself), the remaining entries are
+verified and re-pointed, and the listing is re-read afterwards.
 
 The same refusal applies to icon verification: an entry a live update job
 owns is reported with verdict `skipped-update` and is never touched.
@@ -584,7 +585,7 @@ Exit codes:
 - `cleaned` — at least one entry was removed and/or at least one icon
   was restored/re-pointed and/or at least one entry was re-pointed at the
   current backend (`removed` lists the per-entry results: `path` / `name` /
-  `kind` / `reason` (`stale`, `duplicate` or `outside-managed-folder`) /
+  `kind` / `reason` (`stale` or `duplicate`) /
   `icon_deleted` / `record_deleted`; `icons` lists the per-entry verdicts —
   see below; `entries` lists the entry-point verdicts).
 - `nothing` — nothing was removed and no planned icon change applied and
@@ -1373,10 +1374,12 @@ Both are `false` for an entry whose ownership cannot be proven.
 {"schema_version": 1, "result": "cleaned", "message": "Removed 1 menu entry. Restored 1 icon from its AppImage. Re-pointed 1 menu entry at the current plugin backend.", "removed": [{"path": "<abs .desktop path>", "name": "<display name>", "kind": "user", "reason": "stale", "icon_deleted": false, "record_deleted": false}], "kept": [], "skipped": [], "failed": [], "icons": [{"desktop_file_path": "<abs .desktop path>", "name": "<display name>", "stem": "<desktop id>", "verdict": "restored", "icon_file": "<abs .icons/<stem>.png path>", "error": ""}], "entries": [{"desktop_file_path": "<abs .desktop path>", "name": "<display name>", "stem": "<desktop id>", "backend_dir": "<current backend dir>", "verdict": "repaired", "error": ""}], "duplicates": {"result": "clean", "checked": 1, "skipped": [], "duplicates": [], "outside_managed_folder": []}}
 ```
 
-`reason` on a removed entry is `stale` (its resolved target is gone),
-`duplicate` (it is not the group's keeper) or `outside-managed-folder`
-(its resolved target lives outside the managed folder); `kept` lists the
-keeper the group keeps with `reason: "duplicate-keeper"`. `duplicates` is
+`reason` on a removed entry is `stale` (its resolved target is gone) or
+`duplicate` (it is not the group's keeper); `kept` lists the keeper the
+group keeps with `reason: "duplicate-keeper"`, plus any grouped,
+out-of-folder member, which is kept with `reason: "not-managed"` — the
+plugin never removes an entry whose target lives outside the managed
+folder. `duplicates` is
 the fresh scan the mutation rides (never raises); a failed run additionally
 carries `failed` with the same per-entry shape and an `error` message.
 `icons` and `entries` carry one record per scanned entry — see the

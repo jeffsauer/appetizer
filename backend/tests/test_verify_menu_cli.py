@@ -193,6 +193,44 @@ class VerifyMenuCliTests(FakeXDGTestCase):
         self.assertEqual(len(doc['outside_managed_folder']), 1)
         self.assertEqual(doc['outside_managed_folder'][0]['name'], 'Same Name')
 
+    def test_env_token_exec_resolves_the_image_target(self):
+        # A form-app-style entry: the AppImage is carried in an env
+        # assignment inside Exec, while TryExec names a launcher script.
+        # The scan must resolve the image, not the launcher.
+        image = self._appimage('form.appimage')
+        launcher = os.path.join(self.home, 'share', 'myapp', 'myapp-launch')
+        os.makedirs(os.path.dirname(launcher), exist_ok=True)
+        Path(launcher).write_text('#!/bin/sh\n')
+        entry = os.path.join(self.applications_dir, 'form.desktop')
+        Path(entry).write_text(
+            '[Desktop Entry]\nName=Form App\n'
+            'Exec=env "MYAPP_PROGRAM={}" "{}" %F\n'
+            'TryExec={}\n'
+            'Type=Application\n'.format(image, launcher, launcher))
+        doc = self._scan()
+        self.assertEqual(doc['result'], 'clean')
+        self.assertEqual(doc['checked'], 1)
+        self.assertEqual(doc['outside_managed_folder'], [])
+
+    def test_out_of_folder_env_token_exec_is_reported_as_outside(self):
+        # Same shape, but the image lives outside the managed folder:
+        # reported as out-of-folder, never a duplicate.
+        outside = self._outside_appimage('outside.appimage')
+        launcher = os.path.join(self.home, 'share', 'myapp', 'myapp-launch')
+        os.makedirs(os.path.dirname(launcher), exist_ok=True)
+        Path(launcher).write_text('#!/bin/sh\n')
+        entry = os.path.join(self.applications_dir, 'outside-form.desktop')
+        Path(entry).write_text(
+            '[Desktop Entry]\nName=Outside Form\n'
+            'Exec=env "MYAPP_PROGRAM={}" "{}" %F\n'
+            'TryExec={}\n'
+            'Type=Application\n'.format(outside, launcher, launcher))
+        doc = self._scan()
+        self.assertEqual(len(doc['outside_managed_folder']), 1)
+        self.assertEqual(doc['outside_managed_folder'][0]['path'], entry)
+        self.assertEqual(doc['outside_managed_folder'][0]['execTarget'],
+                         os.path.normpath(outside))
+
     def test_unjudgeable_target_is_never_reported_as_outside(self):
         # A relative target's containment cannot be proven: the entry is
         # still checked but must never be reported as out-of-folder.
@@ -358,6 +396,26 @@ X-AppImage-Version=1.0
         # nothing was removed
         self.assertEqual(set(os.listdir(self.applications_dir)), before)
         self.assertTrue(os.path.isfile(appimage))
+
+    def test_remove_refuses_an_outside_folder_entry(self):
+        # An out-of-folder entry is not Appetizer's to remove: the scan
+        # reports it, but the removal verb refuses.
+        outside = os.path.join(self.home, 'Outside', 'outside.appimage')
+        os.makedirs(os.path.dirname(outside), exist_ok=True)
+        Path(outside).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
+        entry = os.path.join(self.applications_dir, 'outside.desktop')
+        Path(entry).write_text(
+            '[Desktop Entry]\nName=Outside App\n'
+            f'Exec=env DESKTOPINTEGRATION=1 {outside}\n'
+            f'TryExec={outside}\n'
+            'Type=Application\n')
+        proc = self.run_cli('--remove-duplicate', 'outside.desktop',
+                            '--yes', '--json')
+        self.assertNotEqual(proc.returncode, 0)
+        doc = _last_json(proc.stdout)
+        self.assertEqual(doc['result'], 'error')
+        self.assertIn('managed folder', doc['error'])
+        self.assertTrue(os.path.exists(entry))
 
     def test_remove_refuses_an_unknown_target(self):
         proc = self.run_cli('--remove-duplicate', 'does-not-exist.desktop',
@@ -691,63 +749,64 @@ X-AppImage-Version=1.0
             Path(path).write_bytes(b'\x7fELF\x02\x01\x01\x00\x41\x49\x02padding')
         return path
 
-    def test_outside_folder_entry_is_removed_with_folder_reason(self):
-        # A live out-of-folder entry is removed anyway: the folder rule
-        # is the policy, regardless of the entry being healthy.
+    def test_outside_folder_entry_is_never_removed(self):
+        # A live out-of-folder entry is left alone: the plugin manages
+        # only the managed folder, so a user- or tool-installed entry is
+        # never a removal candidate.
         outside = self._outside_appimage()
         entry = self._entry('outside.desktop', 'Outside App', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = _last_json(proc.stdout)
-        self.assertEqual(doc['result'], 'cleaned')
-        self.assertEqual(len(doc['removed']), 1)
-        self.assertEqual(doc['removed'][0]['path'], entry)
-        self.assertEqual(doc['removed'][0]['reason'],
-                         'outside-managed-folder')
-        self.assertFalse(os.path.exists(entry))
-        # the AppImage file is untouched — only the menu entry goes
+        self.assertEqual(doc['result'], 'nothing')
+        self.assertEqual(len(doc['removed']), 0)
+        self.assertTrue(os.path.exists(entry))
+        # the AppImage file is untouched
         self.assertTrue(os.path.isfile(outside))
+        # reported out-of-folder by the scan, never removed
+        self.assertEqual(doc['duplicates']['outside_managed_folder'],
+                         [{'path': entry, 'name': 'Outside App',
+                           'execTarget': os.path.normpath(outside),
+                           'kind': 'user'}])
 
-    def test_stale_outside_folder_entry_reports_folder_reason_not_stale(self):
-        # The folder rule wins over staleness.
+    def test_stale_outside_folder_entry_is_never_removed(self):
+        # A stale out-of-folder entry is still left alone: even with a
+        # missing target, the folder rule is the policy — the plugin
+        # does not touch what it does not manage.
         outside = self._outside_appimage('gone.appimage')
         os.remove(outside)
         entry = self._entry('stale-outside.desktop', 'Stale Outside', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = _last_json(proc.stdout)
-        self.assertEqual(doc['result'], 'cleaned')
-        self.assertEqual(len(doc['removed']), 1)
-        self.assertEqual(doc['removed'][0]['path'], entry)
-        self.assertEqual(doc['removed'][0]['reason'],
-                         'outside-managed-folder')
+        self.assertEqual(doc['result'], 'nothing')
+        self.assertEqual(len(doc['removed']), 0)
+        self.assertTrue(os.path.exists(entry))
 
-    def test_outside_group_member_is_removed_and_folder_keeper_survives(self):
+    def test_outside_group_member_is_left_alone_and_folder_keeper_survives(self):
         # Same display name: one live in-folder plugin-owned entry (the
-        # keeper) and one live out-of-folder user entry (removed).
+        # keeper) and one live out-of-folder user entry — the out-of-folder
+        # entry is kept, never removed.
         appimage, desktop, icon = self._recorded_entry()
         outside = self._outside_appimage()
         user_entry = self._entry('user-outside.desktop', 'Fake App', outside)
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = _last_json(proc.stdout)
-        self.assertEqual(doc['result'], 'cleaned')
-        self.assertEqual(len(doc['removed']), 1)
-        self.assertEqual(doc['removed'][0]['path'], user_entry)
-        self.assertEqual(doc['removed'][0]['reason'],
-                         'outside-managed-folder')
-        self.assertEqual(len(doc['kept']), 1)
-        self.assertEqual(doc['kept'][0]['path'], desktop)
-        self.assertFalse(os.path.exists(user_entry))
-        # the keeper, its icon, its record and the AppImage all survive
-        self.assertTrue(os.path.isfile(desktop))
+        self.assertEqual(len(doc['removed']), 0)
+        self.assertTrue(os.path.exists(user_entry))
+        self.assertTrue(os.path.exists(desktop))
         self.assertTrue(os.path.isfile(icon))
         self.assertTrue(os.path.isfile(appimage))
         self.assertEqual(len(self._record_keys()), 1)
+        kept_paths = {k['path']: k['reason'] for k in doc['kept']}
+        self.assertEqual(kept_paths.get(desktop), 'duplicate-keeper')
+        self.assertEqual(kept_paths.get(user_entry), 'not-managed')
 
-    def test_out_of_folder_group_with_no_folder_keeper_is_removed_whole(self):
+    def test_out_of_folder_group_with_no_folder_keeper_is_left_alone(self):
         # Both entries are out of the managed folder living the same
-        # missing target: no in-folder keeper exists, so both go.
+        # missing target: no in-folder keeper exists, and nothing is
+        # touched — the plugin does not manage them.
         outside = self._outside_appimage('gone.appimage')
         os.remove(outside)
         self._entry('one-outside.desktop', 'Same Name', outside)
@@ -755,12 +814,12 @@ X-AppImage-Version=1.0
         proc = self.run_cli('--clean-menu', '--yes', '--json')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         doc = _last_json(proc.stdout)
-        self.assertEqual(doc['result'], 'cleaned')
-        self.assertEqual(len(doc['removed']), 2)
-        self.assertEqual(doc['kept'], [])
-        for item in doc['removed']:
-            self.assertEqual(item['reason'], 'outside-managed-folder')
-        self.assertEqual(os.listdir(self.applications_dir), [])
+        self.assertEqual(doc['result'], 'nothing')
+        self.assertEqual(len(doc['removed']), 0)
+        self.assertEqual(len(doc['kept']), 2)
+        for item in doc['kept']:
+            self.assertEqual(item['reason'], 'not-managed')
+        self.assertEqual(len(os.listdir(self.applications_dir)), 2)
 
 
 class CleanMenuIconsTests(FakeXDGTestCase):

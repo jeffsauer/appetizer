@@ -66,6 +66,30 @@ def _normalize_target(raw):
     return raw
 
 
+def _appimage_token_path(token):
+    """The path inside an Exec token, or '' when the token does not carry
+    a .appimage path.
+
+    Handles the raw-path token (`/path/app.AppImage`), an env-assignment
+    carrying the image as its value (`FORMVIS_PROGRAM=/path/app.AppImage`),
+    and the env/launcher prefix shape (`env NAME=value /launcher --flag`
+    is an env token, not a launcher). Only the path part is returned — a
+    `NAME=` prefix never leaks into the target.
+    """
+    token = (token or '').strip()
+    if not token:
+        return ''
+    # env assignment: NAME=path.AppImage — only the value part can be a
+    # path. A bare path can carry '=' (e.g. an odd directory name), so only
+    # treat the token as an assignment when the left side is a valid name.
+    assign = re.match(r'^[A-Za-z_][A-Za-z0-9_]*=(.*)$', token)
+    if assign and assign.group(1).lower().endswith('.appimage'):
+        return assign.group(1)
+    if token.lower().endswith('.appimage'):
+        return token
+    return ''
+
+
 def _image_target(entry):
     """The .appimage file an entry points at, or ''.
 
@@ -91,12 +115,17 @@ def _image_target(entry):
     except ValueError:
         tokens = exec_text.split()
     for token in tokens:
-        if token.lower().endswith('.appimage'):
-            return token
+        path = _appimage_token_path(token)
+        if path:
+            return path
     # Fallback for a botched quoting in Exec: the last .appimage-suffixed
-    # run of non-space characters.
+    # run of non-space characters, with any NAME= prefix stripped.
     matches = re.findall(r"[^\s'\";&|]+\.appimage", exec_text, re.IGNORECASE)
     if matches:
+        for match in reversed(matches):
+            path = _appimage_token_path(match)
+            if path:
+                return path
         return matches[-1]
     return ''
 
@@ -1171,6 +1200,10 @@ def cmd_remove_duplicate(args):
     owned entry (an apps.ini record, or an AppImage in the managed folder)
     loses its .icons/ icon, and its apps.ini record when one exists.
 
+    Only a managed-folder entry is removable: an entry whose AppImage
+    lives outside the managed folder is left alone (the scan still
+    reports it).
+
     --json requires --yes (no interactive prompts). Any other ---prefixed
     argument is a usage error."""
     _reject_unknown_options(args, {'--json', '--yes', '-y', '--delete'})
@@ -1194,6 +1227,13 @@ def cmd_remove_duplicate(args):
 
     entry = _resolve_duplicate_entry(target)
     entry_path = entry['path']
+
+    # Only a managed-folder entry is removable: an out-of-folder entry is
+    # not Appetizer's to remove. The scan still reports it.
+    if entry.get('in_managed') is not True:
+        raise OperationError(
+            f'{entry_path} is not in the managed folder; '
+            'Appetizer does not manage it and will not remove it')
 
     # An entry a live update job owns must never be removed underneath it
     # (the same refusal --remove makes): refuse early, nothing is deleted.
@@ -1255,8 +1295,8 @@ def _is_stale(entry):
 
 
 def _keeper_for_group(group):
-    """The one entry a duplicate group keeps, or None when the whole
-    group is stale or outside the managed folder (then every entry goes).
+    """The one entry a duplicate group keeps, or None when no managed
+    entry lives in the group (then nothing in the group is a candidate).
 
     Rule, in order: a live entry inside the managed folder that carries an
     apps.ini record (the canonical integration entry), else a live entry
@@ -1276,20 +1316,23 @@ def _cleanup_reason(entry):
     """The removal reason for an ungrouped entry the scan flagged as a
     cleanup candidate, or None when the entry must stay.
 
-    The managed-folder rule is the policy: an entry pointing at an
-    AppImage outside the folder is removed whatever else the scan knows
-    about it. A live managed entry is never a candidate."""
-    if entry['in_managed'] is False:
-        return 'outside-managed-folder'
+    Only an entry whose target is proven inside the managed folder is a
+    candidate; every other entry is left alone. A live managed entry is
+    never a candidate."""
+    if entry.get('in_managed') is not True:
+        return None
     if _is_stale(entry):
         return 'stale'
     return None
 
 
 def _group_member_reason(entry):
-    """The removal reason for a group member that is not the keeper."""
-    if entry['in_managed'] is False:
-        return 'outside-managed-folder'
+    """The removal reason for a group member that is not the keeper.
+
+    Only a managed entry is a candidate; an out-of-folder or unjudgeable
+    entry is left alone whatever the group knows."""
+    if entry.get('in_managed') is not True:
+        return None
     if _is_stale(entry):
         return 'stale'
     return 'duplicate'
@@ -1354,7 +1397,8 @@ def _cleanup_message(removed_count, skipped, icon_verdicts,
 def cmd_clean_menu(args):
     """--clean-menu [--yes|--json] [--delete]
 
-    Deletes stale, duplicate and out-of-folder AppImage menu entries,
+    Deletes stale and duplicate AppImage menu entries (managed-folder
+    entries only),
     verifies every plugin-owned entry still has its icon, and re-points
     every plugin-owned entry whose Exec points at a stale plugin backend
     at the current one. An icon the display gate proves is kept (or its
@@ -1376,11 +1420,12 @@ def cmd_clean_menu(args):
     entry whose target cannot be resolved is never treated as stale).
     Duplicate: the entry is in a same-name/same-target group and is not
     the kept one — a live entry carrying an apps.ini record beats a
-    live unrecorded entry, and a group with no live, in-folder entry is
-    deleted whole. Out-of-folder:
-    the entry's resolved .appimage target lives outside the managed folder
-    — the plugin manages only that folder, so the entry is removed
-    whatever else the scan knows (the folder rule is the policy).
+    live unrecorded entry.
+    Out-of-folder: an entry whose resolved .appimage target lives outside
+    the managed folder is NEVER a candidate — the plugin manages only
+    that folder, so a user's hand-placed or tool-installed entry (and
+    one installed by another tool into its own directory tree) is left
+    entirely alone: it is reported by the scan, never removed.
 
     Never touches the AppImage file itself, out-of-scope entries, or an
     entry the scan would not see. Deletion uses the same surgical rules as
@@ -1442,7 +1487,14 @@ def cmd_clean_menu(args):
                 kept.append({'path': e['path'], 'name': e['name'],
                              'kind': e['kind'], 'reason': 'duplicate-keeper'})
                 continue
-            plan.append((e, _group_member_reason(e)))
+            reason = _group_member_reason(e)
+            if reason:
+                plan.append((e, reason))
+            else:
+                # An out-of-folder or unjudgeable member is not a
+                # cleanup candidate: it is left alone entirely.
+                kept.append({'path': e['path'], 'name': e['name'],
+                             'kind': e['kind'], 'reason': 'not-managed'})
     for e in entries:
         if e['path'] in in_group:
             continue
@@ -1533,9 +1585,17 @@ def cmd_clean_menu(args):
             for v, _action in planned_entry_changes:
                 print(f'  {v["name"]}')
         if kept:
-            print(f'Kept: {len(kept)} duplicate group keeper'
-                  f'{"s" if len(kept) != 1 else ""} '
-                  f'(live entries in the managed folder are kept)')
+            keepers = sum(1 for k in kept if k['reason'] == 'duplicate-keeper')
+            not_managed = sum(1 for k in kept if k['reason'] == 'not-managed')
+            parts = []
+            if keepers:
+                parts.append(f'{keepers} duplicate group keeper'
+                             f'{"s" if keepers != 1 else ""}')
+            if not_managed:
+                parts.append(f'{not_managed} not managed')
+            if parts:
+                print(f'Kept: {" and ".join(parts)} '
+                      '(live entries in the managed folder are kept)')
         if skipped:
             print(f'Skipped: {len(skipped)} — owned by a running update')
         questions = []
